@@ -39,6 +39,9 @@
 #include "render/rootsignaturedesc.h"
 #include "render/texture.h"
 
+// Logging
+#include "misc/log.h"
+
 // D3D12 Cauldron implementation
 #include "render/dx12/buffer_dx12.h"
 #include "render/dx12/commandlist_dx12.h"
@@ -54,19 +57,31 @@
 #include "shadercompiler.h"
 
 #include <sstream>
+#include <string>
+
+// ImGui for custom UI
+#include "imgui.h"
 
 using namespace cauldron;
 
 // Name for work graph program inside the state object
 static const wchar_t* WorkGraphProgramName = L"WorkGraph";
 
+// Static member definition
+WorkGraphRenderModule* WorkGraphRenderModule::s_pInstance = nullptr;
+
 WorkGraphRenderModule::WorkGraphRenderModule()
     : RenderModule(L"WorkGraphRenderModule")
 {
+    s_pInstance = this;
 }
 
 WorkGraphRenderModule::~WorkGraphRenderModule()
 {
+    // Clean up static instance pointer
+    if (s_pInstance == this)
+        s_pInstance = nullptr;
+
     // Delete work graph
     if (m_pWorkGraphStateObject)
         m_pWorkGraphStateObject->Release();
@@ -77,6 +92,20 @@ WorkGraphRenderModule::~WorkGraphRenderModule()
     if (m_pWorkGraphBackingMemoryBuffer)
         delete m_pWorkGraphBackingMemoryBuffer;
 
+    // Delete statistics buffers
+    if (m_pStatisticsBuffer)
+        delete m_pStatisticsBuffer;
+    if (m_pStatisticsReadbackBuffer)
+        m_pStatisticsReadbackBuffer->Release();
+
+    // Delete clear statistics pipeline
+    if (m_pClearStatisticsPipeline)
+        delete m_pClearStatisticsPipeline;
+    if (m_pClearStatisticsParameterSet)
+        delete m_pClearStatisticsParameterSet;
+    if (m_pClearStatisticsRootSignature)
+        delete m_pClearStatisticsRootSignature;
+
     // Delete shading pipeline
     if (m_pShadingPipeline)
         delete m_pShadingPipeline;
@@ -84,6 +113,11 @@ WorkGraphRenderModule::~WorkGraphRenderModule()
         delete m_pShadingRootSignature;
     if (m_pShadingParameterSet)
         delete m_pShadingParameterSet;
+}
+
+WorkGraphRenderModule* WorkGraphRenderModule::GetInstance()
+{
+    return s_pInstance;
 }
 
 void WorkGraphRenderModule::Init(const json& initData)
@@ -105,6 +139,50 @@ void WorkGraphRenderModule::Init(const json& initData)
 
 void WorkGraphRenderModule::Execute(double deltaTime, cauldron::CommandList* pCmdList)
 {
+    // Read previous frame statistics from readback buffer
+    if (m_StatisticsReadbackPending)
+    {
+        void* pMappedData = nullptr;
+        D3D12_RANGE readRange = {0, sizeof(MeshStatistics)};
+
+        HRESULT hr = m_pStatisticsReadbackBuffer->Map(0, &readRange, &pMappedData);
+        if (SUCCEEDED(hr))
+        {
+            memcpy(&m_CurrentStatistics, pMappedData, sizeof(MeshStatistics));
+
+            D3D12_RANGE writeRange = {0, 0};
+            m_pStatisticsReadbackBuffer->Unmap(0, &writeRange);
+
+            // Log statistics (every 60 frames to avoid spam)
+            m_StatisticsFrameCounter++;
+            if (m_StatisticsFrameCounter >= 60)
+            {
+                uint32_t triangleCount = m_CurrentStatistics.totalIndices / 3;
+
+                // Format with K/M units for better readability
+                auto formatNumber = [](uint32_t num) -> std::wstring {
+                    wchar_t buffer[64];
+                    if (num >= 1000000)
+                        swprintf(buffer, 64, L"%.2f M", num / 1000000.0f);
+                    else if (num >= 1000)
+                        swprintf(buffer, 64, L"%.2f K", num / 1000.0f);
+                    else
+                        swprintf(buffer, 64, L"%u", num);
+                    return std::wstring(buffer);
+                };
+
+                Log::Write(LOGLEVEL_INFO, L"Mesh Statistics - Vertices: %s, Indices: %s, Triangles: %s",
+                           formatNumber(m_CurrentStatistics.totalVertices).c_str(),
+                           formatNumber(m_CurrentStatistics.totalIndices).c_str(),
+                           formatNumber(triangleCount).c_str());
+
+                m_StatisticsFrameCounter = 0;
+            }
+
+            m_StatisticsReadbackPending = false;
+        }
+    }
+
     const auto previousShaderTime = m_shaderTime;
 
     // Increment shader time
@@ -174,7 +252,17 @@ void WorkGraphRenderModule::Execute(double deltaTime, cauldron::CommandList* pCm
         BufferAddressInfo workGraphDataInfo = GetDynamicBufferPool()->AllocConstantBuffer(sizeof(WorkGraphCBData), &workGraphData);
         m_pWorkGraphParameterSet->UpdateRootConstantBuffer(&workGraphDataInfo, 0);
 
-        // Bind all the parameters
+        // Clear statistics buffer using compute shader
+        {
+            // Bind clear statistics parameter set and pipeline
+            m_pClearStatisticsParameterSet->Bind(pCmdList, m_pClearStatisticsPipeline);
+            SetPipelineState(pCmdList, m_pClearStatisticsPipeline);
+
+            // Dispatch single thread to clear statistics
+            Dispatch(pCmdList, 1, 1, 1);
+        }
+
+        // Bind all the work graph parameters
         m_pWorkGraphParameterSet->Bind(pCmdList, nullptr);
 
         // Dispatch the work graph
@@ -214,6 +302,37 @@ void WorkGraphRenderModule::Execute(double deltaTime, cauldron::CommandList* pCm
         ResourceBarrier(pCmdList, static_cast<uint32_t>(barriers.size()), barriers.data());
     }
 
+    // Copy statistics data to readback buffer for CPU access
+    {
+        // Transition to copy source state
+        Barrier readbackBarrier = Barrier::Transition(
+            m_pStatisticsBuffer->GetResource(),
+            ResourceState::UnorderedAccess,
+            ResourceState::CopySource
+        );
+        ResourceBarrier(pCmdList, 1, &readbackBarrier);
+
+        // Copy statistics data to readback buffer
+        ID3D12GraphicsCommandList* d3dCmdList2 = pCmdList->GetImpl()->DX12CmdList();
+        d3dCmdList2->CopyBufferRegion(
+            m_pStatisticsReadbackBuffer,
+            0,
+            const_cast<ID3D12Resource*>(m_pStatisticsBuffer->GetResource()->GetImpl()->DX12Resource()),
+            0,
+            sizeof(MeshStatistics)
+        );
+
+        m_StatisticsReadbackPending = true;
+
+        // Transition back to UAV state for next frame
+        readbackBarrier = Barrier::Transition(
+            m_pStatisticsBuffer->GetResource(),
+            ResourceState::CopySource,
+            ResourceState::UnorderedAccess
+        );
+        ResourceBarrier(pCmdList, 1, &readbackBarrier);
+    }
+
     {
         GPUScopedProfileCapture shadingMarker(pCmdList, L"Shading");
 
@@ -249,6 +368,43 @@ void WorkGraphRenderModule::Execute(double deltaTime, cauldron::CommandList* pCm
             m_pShadingOutput->GetResource(), ResourceState::UnorderedAccess, ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource);
         ResourceBarrier(pCmdList, 1, &barrier);
     }
+
+    // Display mesh statistics UI
+    // TODO: This needs to be moved to a proper UI callback within ImGui frame scope
+    // Currently commented out to avoid ImGui assertion failure (g.WithinFrameScope)
+    /*
+    {
+        ImGui::Begin("Mesh Statistics (F3 to toggle)", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+
+        ImGui::Text("Real-time Geometry Statistics");
+        ImGui::Separator();
+
+        // Format display using K/M units
+        if (m_CurrentStatistics.totalVertices >= 1000000)
+            ImGui::Text("Vertices    : %.2f M", m_CurrentStatistics.totalVertices / 1000000.0f);
+        else if (m_CurrentStatistics.totalVertices >= 1000)
+            ImGui::Text("Vertices    : %.2f K", m_CurrentStatistics.totalVertices / 1000.0f);
+        else
+            ImGui::Text("Vertices    : %u", m_CurrentStatistics.totalVertices);
+
+        if (m_CurrentStatistics.totalIndices >= 1000000)
+            ImGui::Text("Indices     : %.2f M", m_CurrentStatistics.totalIndices / 1000000.0f);
+        else if (m_CurrentStatistics.totalIndices >= 1000)
+            ImGui::Text("Indices     : %.2f K", m_CurrentStatistics.totalIndices / 1000.0f);
+        else
+            ImGui::Text("Indices     : %u", m_CurrentStatistics.totalIndices);
+
+        uint32_t triangleCount = m_CurrentStatistics.totalIndices / 3;
+        if (triangleCount >= 1000000)
+            ImGui::Text("Triangles   : %.2f M", triangleCount / 1000000.0f);
+        else if (triangleCount >= 1000)
+            ImGui::Text("Triangles   : %.2f K", triangleCount / 1000.0f);
+        else
+            ImGui::Text("Triangles   : %u", triangleCount);
+
+        ImGui::End();
+    }
+    */
 }
 
 void WorkGraphRenderModule::OnResize(const cauldron::ResolutionInfo& resInfo)
@@ -277,6 +433,7 @@ void WorkGraphRenderModule::InitWorkGraphProgram()
     // Create root signature for work graph
     RootSignatureDesc workGraphRootSigDesc;
     workGraphRootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);
+    workGraphRootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);  // UAV for statistics
     // Work graphs with mesh nodes use graphics root signature instead of compute root signature
     workGraphRootSigDesc.m_PipelineType = PipelineType::Graphics;
 
@@ -285,6 +442,7 @@ void WorkGraphRenderModule::InitWorkGraphProgram()
     // Create parameter set for root signature
     m_pWorkGraphParameterSet = ParameterSet::CreateParameterSet(m_pWorkGraphRootSignature);
     m_pWorkGraphParameterSet->SetRootConstantBufferResource(GetDynamicBufferPool()->GetResource(), sizeof(WorkGraphCBData), 0);
+    // Note: statistics UAV will be bound after buffer creation
 
     // Get D3D12 device
     // CreateStateObject is only available on ID3D12Device9
@@ -507,6 +665,68 @@ void WorkGraphRenderModule::InitWorkGraphProgram()
     // Release state object properties
     stateObjectProperties->Release();
     workGraphProperties->Release();
+
+    // Create statistics buffer (GPU UAV buffer)
+    {
+        BufferDesc statsBufferDesc = BufferDesc::Data(
+            L"MeshNodeSample_StatisticsBuffer",
+            sizeof(MeshStatistics),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess
+        );
+        m_pStatisticsBuffer = Buffer::CreateBufferResource(
+            &statsBufferDesc,
+            ResourceState::UnorderedAccess
+        );
+    }
+
+    // Create CPU readback buffer (using D3D12 native API)
+    {
+        D3D12_HEAP_PROPERTIES readbackHeapProps = {};
+        readbackHeapProps.Type = D3D12_HEAP_TYPE_READBACK;
+        readbackHeapProps.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+        readbackHeapProps.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+
+        D3D12_RESOURCE_DESC readbackBufferDesc = {};
+        readbackBufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        readbackBufferDesc.Width = sizeof(MeshStatistics);
+        readbackBufferDesc.Height = 1;
+        readbackBufferDesc.DepthOrArraySize = 1;
+        readbackBufferDesc.MipLevels = 1;
+        readbackBufferDesc.Format = DXGI_FORMAT_UNKNOWN;
+        readbackBufferDesc.SampleDesc.Count = 1;
+        readbackBufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        readbackBufferDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+        CauldronThrowOnFail(d3dDevice->CreateCommittedResource(
+            &readbackHeapProps,
+            D3D12_HEAP_FLAG_NONE,
+            &readbackBufferDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,
+            IID_PPV_ARGS(&m_pStatisticsReadbackBuffer)
+        ));
+    }
+
+    // Bind statistics UAV to parameter set
+    m_pWorkGraphParameterSet->SetBufferUAV(m_pStatisticsBuffer, 0);
+
+    // Create compute shader pipeline for clearing statistics
+    // Create compute root signature (only needs UAV binding)
+    RootSignatureDesc clearRootSigDesc;
+    clearRootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);
+    m_pClearStatisticsRootSignature = RootSignature::CreateRootSignature(L"MeshNodeSample_ClearStatisticsRootSignature", clearRootSigDesc);
+
+    // Create parameter set and bind statistics buffer
+    m_pClearStatisticsParameterSet = ParameterSet::CreateParameterSet(m_pClearStatisticsRootSignature);
+    m_pClearStatisticsParameterSet->SetBufferUAV(m_pStatisticsBuffer, 0);
+
+    // Create compute pipeline
+    PipelineDesc clearPsoDesc;
+    clearPsoDesc.SetRootSignature(m_pClearStatisticsRootSignature);
+    clearPsoDesc.AddShaderDesc(ShaderBuildDesc::Compute(L"clearstatistics.hlsl", L"ClearStatisticsCS", ShaderModel::SM6_0));
+    m_pClearStatisticsPipeline = PipelineObject::CreatePipelineObject(L"MeshNodeSample_ClearStatisticsPipeline", clearPsoDesc);
 
     // Release ID3D12Device9 (only releases additional reference created by QueryInterface)
     d3dDevice->Release();

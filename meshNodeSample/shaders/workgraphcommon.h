@@ -37,6 +37,13 @@ struct WorkGraphCBData {
     float    WindStrength;
     float    WindDirection;
 };
+
+// GPU statistics data structure (C++ version)
+struct MeshStatistics {
+    uint32_t totalVertices;    // Total vertex count
+    uint32_t totalIndices;     // Total index count (triangle count * 3)
+    uint32_t padding[2];       // Alignment to 16 bytes
+};
 #else
 cbuffer WorkGraphCBData : register(b0)
 {
@@ -50,4 +57,11 @@ cbuffer WorkGraphCBData : register(b0)
     float  WindStrength;
     float  WindDirection;
 }
+
+// GPU statistics data structure (HLSL version)
+struct MeshStatistics {
+    uint totalVertices;
+    uint totalIndices;
+    uint padding[2];
+};
 #endif  // __cplusplus

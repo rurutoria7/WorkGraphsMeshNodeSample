@@ -132,6 +132,13 @@ void DenseGrassMeshShader(
 
     SetMeshOutputCounts(vertexCount, triangleCount);
 
+    // 统计顶点和索引数量（只在一个线程中执行避免重复）
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].totalVertices, vertexCount);
+        InterlockedAdd(g_StatisticsBuffer[0].totalIndices, triangleCount * 3);
+    }
+
     const int vertId = gtid;
     if (vertId < vertexCount) {
         const int bladeId     = (vertId / numGrassBladeVertices) + threadGroupBladeOffset;

@@ -87,6 +87,13 @@ void TerrainMeshShader(
 
     SetMeshOutputCounts(vertexCount, primitiveCount);
 
+    // 统计顶点和索引数量（只在一个线程中执行避免重复）
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].totalVertices, vertexCount);
+        InterlockedAdd(g_StatisticsBuffer[0].totalIndices, primitiveCount * 3);
+    }
+
     const int2 tile = record.chunkGridPosition * baseThreadGroupsPerChunkAxis + int2(gid.xy) * threadGroupIdScale;
 
     const bool4 localLevelOfDetailTransition =

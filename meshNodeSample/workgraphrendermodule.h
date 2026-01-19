@@ -27,6 +27,9 @@
 // d3dx12 for work graphs
 #include "d3dx12/d3dx12.h"
 
+// Include statistics data structures
+#include "shaders/workgraphcommon.h"
+
 // Forward declaration of Cauldron classes
 namespace cauldron
 {
@@ -58,6 +61,11 @@ public:
      * @brief Called by the framework when resolution changes.
      */
     void OnResize(const cauldron::ResolutionInfo& resInfo) override;
+
+    /**
+     * @brief   Get the singleton instance of WorkGraphRenderModule.
+     */
+    static WorkGraphRenderModule* GetInstance();
 
 private:
     /**
@@ -101,4 +109,19 @@ private:
     cauldron::RootSignature*  m_pShadingRootSignature = nullptr;
     cauldron::ParameterSet*   m_pShadingParameterSet  = nullptr;
     cauldron::PipelineObject* m_pShadingPipeline      = nullptr;
+
+    // Statistics buffers for mesh generation metrics
+    cauldron::Buffer*        m_pStatisticsBuffer         = nullptr;
+    ID3D12Resource*          m_pStatisticsReadbackBuffer = nullptr;
+    MeshStatistics           m_CurrentStatistics         = {};
+    bool                     m_StatisticsReadbackPending = false;
+    uint32_t                 m_StatisticsFrameCounter    = 0;
+
+    // Clear statistics compute pipeline
+    cauldron::RootSignature*  m_pClearStatisticsRootSignature = nullptr;
+    cauldron::ParameterSet*   m_pClearStatisticsParameterSet  = nullptr;
+    cauldron::PipelineObject* m_pClearStatisticsPipeline      = nullptr;
+
+    // Singleton instance pointer
+    static WorkGraphRenderModule* s_pInstance;
 };

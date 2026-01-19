@@ -142,8 +142,15 @@ void SplineMeshShader(
 
     vertexOutputCount = min(vertexOutputCount, numOutputVerticesLimit);
     primitiveOutputCount = min(primitiveOutputCount, numOutputTrianglesLimit);
-    
+
     SetMeshOutputCounts(vertexOutputCount, primitiveOutputCount);
+
+    // 统计顶点和索引数量（只在一个线程中执行避免重复）
+    if (threadId == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].totalVertices, vertexOutputCount);
+        InterlockedAdd(g_StatisticsBuffer[0].totalIndices, primitiveOutputCount * 3);
+    }
 
     if (threadId < vertexOutputCount) {
         TransformedVertex vertex;

@@ -26,6 +26,10 @@
 #include "heightmap.hlsl"
 
 // ==================
+// 统计缓冲区 (UAV)
+RWStructuredBuffer<MeshStatistics> g_StatisticsBuffer : register(u0);
+
+// ==================
 // Constants
 
 // World grid definitions
