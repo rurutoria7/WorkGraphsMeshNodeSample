@@ -37,6 +37,7 @@
 // Render Modules
 #include "fsr2rendermodule.h"
 #include "workgraphrendermodule.h"
+#include "computemeshrendermodule.h"
 
 // D3D12 header to enable experimental shader models
 #include "d3d12.h"
@@ -75,6 +76,8 @@ public:
 
         // Register sample render module
         RenderModuleFactory::RegisterModule<WorkGraphRenderModule>("WorkGraphRenderModule");
+        // Register compute mesh render module (MVP for compute shader alternative)
+        RenderModuleFactory::RegisterModule<ComputeMeshRenderModule>("ComputeMeshRenderModule");
         // Register FSR 2 render module
         RenderModuleFactory::RegisterModule<FSR2RenderModule>("FSR2RenderModule");
     }

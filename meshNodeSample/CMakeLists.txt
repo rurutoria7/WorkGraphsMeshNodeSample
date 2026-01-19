@@ -60,12 +60,14 @@ file(GLOB meshnodesample_shaders
 set_source_files_properties(${meshnodesample_shaders} PROPERTIES VS_TOOL_OVERRIDE "Text")
 copyCommand("${meshnodesample_shaders}" ${SHADER_OUTPUT})
 
-# Add config file
-set(config_file ${CMAKE_CURRENT_SOURCE_DIR}/config/meshnodesampleconfig.json)
-copyCommand("${config_file}" ${CONFIG_OUTPUT})
+# Add config files
+set(config_files
+    ${CMAKE_CURRENT_SOURCE_DIR}/config/meshnodesampleconfig.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/config/computemeshconfig.json)
+copyCommand("${config_files}" ${CONFIG_OUTPUT})
 
 # Add the sample to the solution
-add_executable(${PROJECT_NAME} WIN32 ${default_icon_src} ${config_file} ${meshnodesample_src} ${meshnodesample_shaders} ${ffx_remap})
+add_executable(${PROJECT_NAME} WIN32 ${default_icon_src} ${config_files} ${meshnodesample_src} ${meshnodesample_shaders} ${ffx_remap})
 
 # Setup the correct exe based on backend name
 set(EXE_OUT_NAME ${PROJECT_NAME}_)
@@ -96,6 +98,6 @@ target_include_directories(${PROJECT_NAME} PUBLIC ${FFX_API_CAULDRON_ROOT} ${CMA
 # And solution layout definitions
 source_group(""					FILES ${ffx_remap})
 source_group("Icon"    			FILES ${default_icon_src})
-source_group("Config" 			FILES ${config_file})
+source_group("Config" 			FILES ${config_files})
 source_group("Sample"			FILES ${meshnodesample_src})
 source_group("Sample\\Shaders"	FILES ${meshnodesample_shaders})

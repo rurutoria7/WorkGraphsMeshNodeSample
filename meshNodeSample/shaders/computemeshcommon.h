@@ -1,0 +1,106 @@
+// Compute Mesh Pipeline - Shared Definitions
+// This file is shared between C++ and HLSL
+//
+// Part of Milestone 1.A: ExecuteIndirect + Mesh Shader MVP
+
+#pragma once
+
+#if __cplusplus
+#include "misc/math.h"
+#endif  // __cplusplus
+
+// ==========================================
+// Constants
+// ==========================================
+
+// Maximum instances that can be rendered in a single ExecuteIndirect call
+#define COMPUTE_MESH_MAX_INSTANCES 1024
+
+// Cube mesh shader constants
+#define CUBE_VERTICES_PER_INSTANCE 24    // 6 faces * 4 vertices
+#define CUBE_TRIANGLES_PER_INSTANCE 12   // 6 faces * 2 triangles
+#define CUBE_MESH_SHADER_GROUP_SIZE 32
+
+// ==========================================
+// Structures
+// ==========================================
+
+#if __cplusplus
+
+// Constant buffer data for compute mesh rendering
+struct ComputeMeshCBData {
+    Mat4     ViewProjection;
+    Mat4     PreviousViewProjection;
+    Vec4     CameraPosition;
+    uint32_t InstanceCount;
+    uint32_t Time;
+    float    Padding[2];
+};
+
+// Per-instance data
+struct CubeInstanceData {
+    Vec4 Position;      // xyz = position, w = scale
+    Vec4 Color;         // rgb = color, a = reserved
+};
+
+// D3D12_DISPATCH_MESH_ARGUMENTS structure (must match D3D12 definition)
+struct DispatchMeshArguments {
+    uint32_t ThreadGroupCountX;
+    uint32_t ThreadGroupCountY;
+    uint32_t ThreadGroupCountZ;
+};
+
+#else  // HLSL
+
+// Constant buffer for compute mesh rendering
+cbuffer ComputeMeshCBData : register(b0)
+{
+    matrix ViewProjection;
+    matrix PreviousViewProjection;
+    float4 CameraPosition;
+    uint   InstanceCount;
+    uint   Time;
+    float  Padding[2];
+}
+
+// Per-instance data
+struct CubeInstanceData
+{
+    float4 Position;    // xyz = position, w = scale
+    float4 Color;       // rgb = color, a = reserved
+};
+
+// D3D12_DISPATCH_MESH_ARGUMENTS
+struct DispatchMeshArguments
+{
+    uint ThreadGroupCountX;
+    uint ThreadGroupCountY;
+    uint ThreadGroupCountZ;
+};
+
+#endif  // __cplusplus
+
+// ==========================================
+// Vertex Output Structure (HLSL only)
+// ==========================================
+
+#ifndef __cplusplus
+
+struct CubeVertexOutput
+{
+    float4 Position : SV_POSITION;
+    float3 WorldPosition : POSITION0;
+    float3 Normal : NORMAL0;
+    float3 Color : COLOR0;
+    float2 MotionVector : TEXCOORD0;
+};
+
+// G-Buffer output for deferred rendering
+struct CubeGBufferOutput
+{
+    float4 Color : SV_Target0;      // RGB = albedo, A = reserved
+    float4 Normal : SV_Target1;     // RGB = world normal (encoded), A = reserved
+    float2 Motion : SV_Target2;     // XY = motion vector
+};
+
+#endif  // !__cplusplus
