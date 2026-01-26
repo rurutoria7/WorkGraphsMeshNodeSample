@@ -1,7 +1,8 @@
 // Compute Mesh Pipeline - Shared Definitions
 // This file is shared between C++ and HLSL
 //
-// Part of Milestone 1.A: ExecuteIndirect + Mesh Shader MVP
+// Milestone 1.A: ExecuteIndirect + Mesh Shader MVP (Cube)
+// Milestone 1.B: Procedural Flower Rendering
 
 #pragma once
 
@@ -21,6 +22,10 @@
 #define CUBE_TRIANGLES_PER_INSTANCE 12   // 6 faces * 2 triangles
 #define CUBE_MESH_SHADER_GROUP_SIZE 32
 
+// Flower mesh shader constants (Milestone 1.B)
+#define FLOWER_MAX_INSTANCES 1024
+#define FLOWER_MESH_SHADER_GROUP_SIZE 128
+
 // ==========================================
 // Structures
 // ==========================================
@@ -37,10 +42,15 @@ struct ComputeMeshCBData {
     float    Padding[2];
 };
 
-// Per-instance data
+// Per-instance data for Cube (Milestone 1.A)
 struct CubeInstanceData {
     Vec4 Position;      // xyz = position, w = scale
     Vec4 Color;         // rgb = color, a = reserved
+};
+
+// Per-instance data for Flower (Milestone 1.B)
+struct FlowerInstanceData {
+    Vec4 Position;      // xyz = world position of flower patch, w = reserved
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS structure (must match D3D12 definition)
@@ -63,11 +73,17 @@ cbuffer ComputeMeshCBData : register(b0)
     float  Padding[2];
 }
 
-// Per-instance data
+// Per-instance data for Cube (Milestone 1.A)
 struct CubeInstanceData
 {
     float4 Position;    // xyz = position, w = scale
     float4 Color;       // rgb = color, a = reserved
+};
+
+// Per-instance data for Flower (Milestone 1.B)
+struct FlowerInstanceData
+{
+    float4 Position;    // xyz = world position of flower patch, w = reserved
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS
