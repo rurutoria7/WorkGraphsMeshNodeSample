@@ -3,6 +3,8 @@
 //
 // Milestone 1.A: ExecuteIndirect + Mesh Shader MVP (Cube)
 // Milestone 1.B: Procedural Flower Rendering
+// Milestone 1.C: Multiple Geometry Types (Mushroom)
+// Milestone 1.D: Bee Geometry
 
 #pragma once
 
@@ -25,6 +27,12 @@
 // Flower mesh shader constants (Milestone 1.B)
 #define FLOWER_MAX_INSTANCES 1024
 #define FLOWER_MESH_SHADER_GROUP_SIZE 128
+
+// Mushroom mesh shader constants (Milestone 1.C)
+#define MUSHROOM_MAX_INSTANCES 1024
+
+// Bee mesh shader constants (Milestone 1.D)
+#define BEE_MAX_INSTANCES 1024
 
 // ==========================================
 // Structures
@@ -51,6 +59,16 @@ struct CubeInstanceData {
 // Per-instance data for Flower (Milestone 1.B)
 struct FlowerInstanceData {
     Vec4 Position;      // xyz = world position of flower patch, w = reserved
+};
+
+// Per-instance data for Mushroom (Milestone 1.C)
+struct MushroomInstanceData {
+    Vec4 Position;      // xyz = world position, w = reserved
+};
+
+// Per-instance data for Bee (Milestone 1.D)
+struct BeeInstanceData {
+    Vec4 Position;      // xyz = world position, w = reserved
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS structure (must match D3D12 definition)
@@ -84,6 +102,18 @@ struct CubeInstanceData
 struct FlowerInstanceData
 {
     float4 Position;    // xyz = world position of flower patch, w = reserved
+};
+
+// Per-instance data for Mushroom (Milestone 1.C)
+struct MushroomInstanceData
+{
+    float4 Position;    // xyz = world position, w = reserved
+};
+
+// Per-instance data for Bee (Milestone 1.D)
+struct BeeInstanceData
+{
+    float4 Position;    // xyz = world position, w = reserved
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS

@@ -1,8 +1,10 @@
 // Compute Mesh Render Module - Header
-// Milestone 1.A: ExecuteIndirect + Mesh Shader MVP (Cube)
-// Milestone 1.B: Procedural Flower Rendering
+// Milestone 1.A: Cube
+// Milestone 1.B: Flower
+// Milestone 1.C: Mushroom + Simultaneous Rendering
+// Milestone 1.D: Bee
 //
-// This module demonstrates rendering using:
+// Renders multiple procedural geometry types simultaneously using:
 // - Compute Shader to generate instance data
 // - Mesh Shader for procedural geometry
 // - ExecuteIndirect for GPU-driven rendering
@@ -29,77 +31,77 @@ namespace cauldron
     class Texture;
 }  // namespace cauldron
 
-// Render mode enum
-enum class ComputeMeshRenderMode
-{
-    Cube = 0,
-    Flower = 1
-};
-
 class ComputeMeshRenderModule : public cauldron::RenderModule
 {
 public:
     ComputeMeshRenderModule();
     virtual ~ComputeMeshRenderModule();
 
-    /**
-     * @brief   Initialize pipelines, buffers, and resources
-     */
     void Init(const json& initData) override;
-
-    /**
-     * @brief   Execute rendering:
-     *          1. Generate instance data (compute)
-     *          2. Generate indirect args (compute)
-     *          3. Render geometry (mesh shader via ExecuteIndirect)
-     */
     void Execute(double deltaTime, cauldron::CommandList* pCmdList) override;
-
-    /**
-     * @brief   Handle resolution changes
-     */
     void OnResize(const cauldron::ResolutionInfo& resInfo) override;
 
 private:
-    /**
-     * @brief   Initialize render targets
-     */
+    // ==========================================
+    // Per-geometry-type pipeline data
+    // ==========================================
+    struct GeometryPipeline
+    {
+        // Compute pipelines
+        cauldron::RootSignature*  pComputeRootSignature = nullptr;
+        cauldron::ParameterSet*   pComputeParameterSet = nullptr;
+        cauldron::PipelineObject* pGenerateInstancesPipeline = nullptr;
+        cauldron::PipelineObject* pGenerateArgsPipeline = nullptr;
+
+        // Mesh shader pipeline
+        cauldron::RootSignature*  pMeshRootSignature = nullptr;
+        cauldron::ParameterSet*   pMeshParameterSet = nullptr;
+        ID3D12PipelineState*      pMeshPipelineState = nullptr;
+        ID3D12CommandSignature*   pCommandSignature = nullptr;
+
+        // GPU Buffers
+        cauldron::Buffer*         pInstanceDataBuffer = nullptr;
+        cauldron::Buffer*         pIndirectArgsBuffer = nullptr;
+    };
+
     void InitRenderTargets();
 
-    /**
-     * @brief   Initialize GPU buffers for all geometry types
-     */
-    void InitBuffers();
+    // Generic helpers
+    void InitGeometryComputePipelines(
+        GeometryPipeline& pipeline,
+        const wchar_t* rootSigName,
+        const wchar_t* shaderFile,
+        const wchar_t* generateInstancesEntry,
+        const wchar_t* generateArgsEntry,
+        const wchar_t* genInstancesPsoName,
+        const wchar_t* genArgsPsoName);
 
-    /**
-     * @brief   Initialize cube compute pipelines
-     */
-    void InitCubeComputePipelines();
+    void InitGeometryMeshPipeline(
+        GeometryPipeline& pipeline,
+        const wchar_t* rootSigName,
+        const wchar_t* shaderFile,
+        const wchar_t* meshShaderEntry,
+        const wchar_t* pixelShaderEntry,
+        D3D12_CULL_MODE cullMode);
 
-    /**
-     * @brief   Initialize cube mesh shader pipeline
-     */
-    void InitCubeMeshPipeline();
+    void InitGeometryBuffers(
+        GeometryPipeline& pipeline,
+        const wchar_t* instanceBufferName,
+        const wchar_t* indirectArgsBufferName,
+        uint32_t instanceDataSize,
+        uint32_t maxInstances);
 
-    /**
-     * @brief   Initialize flower compute pipelines
-     */
-    void InitFlowerComputePipelines();
+    void ExecuteGeometryPass(
+        GeometryPipeline& pipeline,
+        cauldron::CommandList* pCmdList,
+        const wchar_t* genProfileName,
+        const wchar_t* argsProfileName,
+        const wchar_t* renderProfileName,
+        bool clearTargets,
+        uint32_t width,
+        uint32_t height);
 
-    /**
-     * @brief   Initialize flower mesh shader pipeline
-     */
-    void InitFlowerMeshPipeline();
-
-    /**
-     * @brief   Execute cube rendering
-     */
-    void ExecuteCube(double deltaTime, cauldron::CommandList* pCmdList, uint32_t width, uint32_t height);
-
-    /**
-     * @brief   Execute flower rendering
-     */
-    void ExecuteFlower(double deltaTime, cauldron::CommandList* pCmdList, uint32_t width, uint32_t height);
+    void CleanupPipeline(GeometryPipeline& pipeline);
 
     // ==========================================
     // Render targets
@@ -110,41 +112,20 @@ private:
     const cauldron::RasterView* m_pDepthRasterView = nullptr;
 
     // ==========================================
-    // Cube Pipeline (Milestone 1.A)
+    // Geometry Pipelines
     // ==========================================
-    cauldron::RootSignature*  m_pCubeComputeRootSignature = nullptr;
-    cauldron::ParameterSet*   m_pCubeComputeParameterSet = nullptr;
-    cauldron::PipelineObject* m_pCubeGenerateInstancesPipeline = nullptr;
-    cauldron::PipelineObject* m_pCubeGenerateArgsPipeline = nullptr;
-
-    cauldron::RootSignature*  m_pCubeMeshRootSignature = nullptr;
-    cauldron::ParameterSet*   m_pCubeMeshParameterSet = nullptr;
-    ID3D12PipelineState*      m_pCubeMeshPipelineState = nullptr;
-    ID3D12CommandSignature*   m_pCubeCommandSignature = nullptr;
-
-    cauldron::Buffer*         m_pCubeInstanceDataBuffer = nullptr;
-    cauldron::Buffer*         m_pCubeIndirectArgsBuffer = nullptr;
-
-    // ==========================================
-    // Flower Pipeline (Milestone 1.B)
-    // ==========================================
-    cauldron::RootSignature*  m_pFlowerComputeRootSignature = nullptr;
-    cauldron::ParameterSet*   m_pFlowerComputeParameterSet = nullptr;
-    cauldron::PipelineObject* m_pFlowerGenerateInstancesPipeline = nullptr;
-    cauldron::PipelineObject* m_pFlowerGenerateArgsPipeline = nullptr;
-
-    cauldron::RootSignature*  m_pFlowerMeshRootSignature = nullptr;
-    cauldron::ParameterSet*   m_pFlowerMeshParameterSet = nullptr;
-    ID3D12PipelineState*      m_pFlowerMeshPipelineState = nullptr;
-    ID3D12CommandSignature*   m_pFlowerCommandSignature = nullptr;
-
-    cauldron::Buffer*         m_pFlowerInstanceDataBuffer = nullptr;
-    cauldron::Buffer*         m_pFlowerIndirectArgsBuffer = nullptr;
+    GeometryPipeline m_CubePipeline;
+    GeometryPipeline m_FlowerPipeline;
+    GeometryPipeline m_MushroomPipeline;
+    GeometryPipeline m_BeePipeline;
 
     // ==========================================
     // State
     // ==========================================
-    ComputeMeshRenderMode m_RenderMode = ComputeMeshRenderMode::Flower;  // Default to Flower for 1.B
-    uint32_t m_InstanceCount = 64;  // Number of instances to render
+    bool     m_RenderCube = true;
+    bool     m_RenderFlower = true;
+    bool     m_RenderMushroom = true;
+    bool     m_RenderBee = true;
+    uint32_t m_InstanceCount = 64;
     uint32_t m_Time = 0;
 };
