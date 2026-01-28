@@ -1,16 +1,5 @@
-study this project;
-
-we want to know:
-
-1. Work graph overview
-
-2. Per feature dive in
-    1. Culling
-    2. LOD
-    3. Hierarchichal generation grid
-    4. Biomes
-    5. Procedural terrian
-    6. Tree, Splines
-    7. Grass, Flowers
-    8. Special Engeneering 
-    9. Interact with Deffered shading framework
+為了提前驗證概念，做出 execute indirect 實現的 pipeline DAG
+1. 每個圓點都是一個 compute shader
+2. 每個方點代表一個 buffer
+3. 當一個 compute shader 以某個 buffer 為 input，就建一條 buffer --> compute shader 的邊
+4. 當一個 compute shader output 到一個 buffer，就建一條 compute shader --> buffer 的邊

@@ -3,6 +3,7 @@
 // Milestone 1.B: Flower
 // Milestone 1.C: Mushroom + Simultaneous Rendering
 // Milestone 1.D: Bee
+// Phase I.B: World-gen procedural pipeline via ExecuteIndirect
 
 #include "computemeshrendermodule.h"
 
@@ -34,7 +35,18 @@
 #include "shadercompiler.h"
 #include "imgui.h"
 
+#include <cmath>
+#include <algorithm>
+
 using namespace cauldron;
+
+// World grid constants (must match ei_common.hlsl / common.hlsl)
+static const float s_GrassSpacing     = 0.25f;
+static const float s_DetailedTileSize = 16.0f * s_GrassSpacing;   // 4.0
+static const float s_TileSize         = 8.0f * s_DetailedTileSize; // 32.0
+static const float s_ChunkSize        = 8.0f * s_TileSize;        // 256.0
+static const uint32_t s_TilesPerChunk = 8;
+static const float s_WorldGridMaxDistance = 2000.f;
 
 ComputeMeshRenderModule::ComputeMeshRenderModule()
     : RenderModule(L"ComputeMeshRenderModule")
@@ -47,6 +59,7 @@ ComputeMeshRenderModule::~ComputeMeshRenderModule()
     CleanupPipeline(m_FlowerPipeline);
     CleanupPipeline(m_MushroomPipeline);
     CleanupPipeline(m_BeePipeline);
+    CleanupWorldGenPipeline();
 }
 
 void ComputeMeshRenderModule::CleanupPipeline(GeometryPipeline& p)
@@ -64,9 +77,42 @@ void ComputeMeshRenderModule::CleanupPipeline(GeometryPipeline& p)
     p = {};
 }
 
+void ComputeMeshRenderModule::CleanupWorldGenPipeline()
+{
+    if (m_pWorldGenMushroomPSO) m_pWorldGenMushroomPSO->Release();
+    if (m_pWorldGenCommandSig)  m_pWorldGenCommandSig->Release();
+    if (m_pWorldGenMeshParamSet)  delete m_pWorldGenMeshParamSet;
+    if (m_pWorldGenMeshRootSig)   delete m_pWorldGenMeshRootSig;
+    if (m_pClearCountersPipeline)    delete m_pClearCountersPipeline;
+    if (m_pGenerateInstancesPipeline) delete m_pGenerateInstancesPipeline;
+    if (m_pFinalizeArgsPipeline)     delete m_pFinalizeArgsPipeline;
+    if (m_pWorldGenComputeParamSet) delete m_pWorldGenComputeParamSet;
+    if (m_pWorldGenComputeRootSig)  delete m_pWorldGenComputeRootSig;
+    if (m_pCounterBuffer)           delete m_pCounterBuffer;
+    if (m_pWorldGenMushroomBuffer)  delete m_pWorldGenMushroomBuffer;
+    if (m_pWorldGenMushroomArgs)    delete m_pWorldGenMushroomArgs;
+
+    m_pWorldGenMushroomPSO = nullptr;
+    m_pWorldGenCommandSig = nullptr;
+    m_pWorldGenMeshParamSet = nullptr;
+    m_pWorldGenMeshRootSig = nullptr;
+    m_pClearCountersPipeline = nullptr;
+    m_pGenerateInstancesPipeline = nullptr;
+    m_pFinalizeArgsPipeline = nullptr;
+    m_pWorldGenComputeParamSet = nullptr;
+    m_pWorldGenComputeRootSig = nullptr;
+    m_pCounterBuffer = nullptr;
+    m_pWorldGenMushroomBuffer = nullptr;
+    m_pWorldGenMushroomArgs = nullptr;
+}
+
 void ComputeMeshRenderModule::Init(const json& initData)
 {
     InitRenderTargets();
+
+    // ==========================================
+    // Simple mode pipelines (original milestones)
+    // ==========================================
 
     // Cube (1.A)
     InitGeometryBuffers(m_CubePipeline,
@@ -128,9 +174,15 @@ void ComputeMeshRenderModule::Init(const json& initData)
         L"BeeMeshShader", L"BeePixelShader",
         D3D12_CULL_MODE_NONE);
 
+    // ==========================================
+    // World-gen EI pipeline (Phase I.B)
+    // ==========================================
+    InitWorldGenPipeline();
+
     // UI
     UISection uiSection = {};
     uiSection.SectionName = "Compute Mesh Renderer";
+    uiSection.AddCheckBox("World-Gen Mode", &m_UseWorldGen);
     uiSection.AddCheckBox("Render Cubes", &m_RenderCube);
     uiSection.AddCheckBox("Render Flowers", &m_RenderFlower);
     uiSection.AddCheckBox("Render Mushrooms", &m_RenderMushroom);
@@ -139,11 +191,253 @@ void ComputeMeshRenderModule::Init(const json& initData)
     GetUIManager()->RegisterUIElements(uiSection);
 
     SetModuleReady(true);
-    Log::Write(LOGLEVEL_INFO, L"ComputeMeshRenderModule initialized (Cube + Flower + Mushroom + Bee)");
+    Log::Write(LOGLEVEL_INFO, L"ComputeMeshRenderModule initialized (Simple + World-Gen)");
 }
+
+// ==========================================
+// World-Gen Pipeline Initialization
+// ==========================================
+
+void ComputeMeshRenderModule::InitWorldGenPipeline()
+{
+    // --- GPU Buffers ---
+
+    // Counter buffer (RWByteAddressBuffer): COUNTER_COUNT * 4 bytes
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenCounterBuffer",
+            COUNTER_COUNT * sizeof(uint32_t),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pCounterBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Mushroom instance buffer (RWStructuredBuffer<MushroomInstanceData>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenMushroomBuffer",
+            sizeof(MushroomInstanceData) * MAX_WORLDGEN_MUSHROOM_INSTANCES,
+            sizeof(MushroomInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenMushroomBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Mushroom indirect args buffer (RWStructuredBuffer<DispatchMeshArguments>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenMushroomArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenMushroomArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // --- Compute Root Signature & Parameter Set ---
+    // b0: CBV (EICBData)
+    // u0: UAV (CounterBuffer - RWByteAddressBuffer)
+    // u1: UAV (MushroomInstanceBuffer)
+    // u2: UAV (MushroomIndirectArgs)
+    {
+        RootSignatureDesc rootSigDesc;
+        rootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
+        rootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);       // u0
+        rootSigDesc.AddBufferUAVSet(1, ShaderBindStage::Compute, 1);       // u1
+        rootSigDesc.AddBufferUAVSet(2, ShaderBindStage::Compute, 1);       // u2
+
+        m_pWorldGenComputeRootSig = RootSignature::CreateRootSignature(L"WorldGenComputeRootSig", rootSigDesc);
+
+        m_pWorldGenComputeParamSet = ParameterSet::CreateParameterSet(m_pWorldGenComputeRootSig);
+        m_pWorldGenComputeParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pCounterBuffer, 0);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenMushroomBuffer, 1);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenMushroomArgs, 2);
+    }
+
+    // --- Compute Pipelines (compiled by Cauldron's built-in shader compiler) ---
+    {
+        PipelineDesc psoDesc;
+        psoDesc.SetRootSignature(m_pWorldGenComputeRootSig);
+        psoDesc.AddShaderDesc(ShaderBuildDesc::Compute(
+            L"ei_clear_counters_cs.hlsl", L"ClearCountersCS", ShaderModel::SM6_6));
+        m_pClearCountersPipeline = PipelineObject::CreatePipelineObject(L"EI_ClearCounters", psoDesc);
+    }
+    {
+        PipelineDesc psoDesc;
+        psoDesc.SetRootSignature(m_pWorldGenComputeRootSig);
+        psoDesc.AddShaderDesc(ShaderBuildDesc::Compute(
+            L"ei_generate_instances_cs.hlsl", L"GenerateInstancesCS", ShaderModel::SM6_6));
+        m_pGenerateInstancesPipeline = PipelineObject::CreatePipelineObject(L"EI_GenerateInstances", psoDesc);
+    }
+    {
+        PipelineDesc psoDesc;
+        psoDesc.SetRootSignature(m_pWorldGenComputeRootSig);
+        psoDesc.AddShaderDesc(ShaderBuildDesc::Compute(
+            L"ei_finalize_args_cs.hlsl", L"FinalizeArgsCS", ShaderModel::SM6_6));
+        m_pFinalizeArgsPipeline = PipelineObject::CreatePipelineObject(L"EI_FinalizeArgs", psoDesc);
+    }
+
+    // --- Mesh Shader Root Signature & Parameter Set ---
+    // b0: CBV (EICBData)
+    // t0: SRV (MushroomInstanceBuffer - same resource, viewed as SRV)
+    {
+        RootSignatureDesc meshRootSigDesc;
+        meshRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        meshRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        meshRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenMeshRootSig = RootSignature::CreateRootSignature(L"WorldGenMeshRootSig", meshRootSigDesc);
+
+        m_pWorldGenMeshParamSet = ParameterSet::CreateParameterSet(m_pWorldGenMeshRootSig);
+        m_pWorldGenMeshParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenMeshParamSet->SetBufferSRV(m_pWorldGenMushroomBuffer, 0);
+    }
+
+    // --- Mesh Shader PSO (compiled with custom ShaderCompiler for ms_6_6) ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"mushroom_worldgen_ms.hlsl", L"ms_6_6", L"MushroomWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile mushroom world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"mushroom_worldgen_ms.hlsl", L"ps_6_6", L"MushroomWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile mushroom world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenMeshRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 1;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenMushroomPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+
+        // Command signature for ExecuteIndirect (DispatchMesh)
+        D3D12_INDIRECT_ARGUMENT_DESC argDesc = {};
+        argDesc.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+
+        D3D12_COMMAND_SIGNATURE_DESC sigDesc = {};
+        sigDesc.ByteStride = sizeof(DispatchMeshArguments);
+        sigDesc.NumArgumentDescs = 1;
+        sigDesc.pArgumentDescs = &argDesc;
+        sigDesc.NodeMask = 0;
+
+        hr = d3dDevice->CreateCommandSignature(&sigDesc, nullptr, IID_PPV_ARGS(&m_pWorldGenCommandSig));
+        CauldronThrowOnFail(hr);
+
+        d3dDevice->Release();
+    }
+
+    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom)");
+}
+
+// ==========================================
+// CPU-side Frustum / Chunk Grid Calculation
+// ==========================================
+// Ported from World node in world.hlsl
+
+void ComputeMeshRenderModule::ComputeChunkGrid(
+    const CameraComponent* cam,
+    int32_t& outOffsetX, int32_t& outOffsetY,
+    uint32_t& outSizeX, uint32_t& outSizeY)
+{
+    // Get camera position and inverse view-projection matrix
+    Mat4 vp = cam->GetProjection() * cam->GetView();
+    Mat4 invVP = InverseMatrix(vp);
+    Vec4 camPos4 = cam->GetCameraTranslation();
+    float camX = camPos4.getX();
+    float camZ = camPos4.getZ();
+
+    // Start AABB with camera position
+    float minX = camX, maxX = camX;
+    float minZ = camZ, maxZ = camZ;
+
+    // Compute far plane corners and expand AABB
+    auto expandWithCorner = [&](float clipX, float clipY) {
+        // Compute world-space position of frustum corner on far plane
+        Vec4 clipPos(clipX, clipY, 1.0f, 1.0f);
+        Vec4 worldPos4 = invVP * clipPos;
+        float w = worldPos4.getW();
+        if (std::abs(w) < 1e-6f) return;
+        float wx = worldPos4.getX() / w;
+        float wz = worldPos4.getZ() / w;
+
+        // Limit view vector to max terrain distance
+        float dx = wx - camX;
+        float dz = wz - camZ;
+        float dist = std::sqrt(dx * dx + dz * dz);
+        float scale = std::min(s_WorldGridMaxDistance / std::max(dist, 0.001f), 1.0f);
+
+        float finalX = camX + dx * scale;
+        float finalZ = camZ + dz * scale;
+
+        minX = std::min(minX, finalX);
+        maxX = std::max(maxX, finalX);
+        minZ = std::min(minZ, finalZ);
+        maxZ = std::max(maxZ, finalZ);
+    };
+
+    expandWithCorner(-1.0f, -1.0f);
+    expandWithCorner(-1.0f, +1.0f);
+    expandWithCorner(+1.0f, -1.0f);
+    expandWithCorner(+1.0f, +1.0f);
+
+    // Convert to chunk grid coordinates
+    int32_t minChunkX = static_cast<int32_t>(std::floor(minX / s_ChunkSize));
+    int32_t minChunkZ = static_cast<int32_t>(std::floor(minZ / s_ChunkSize));
+    int32_t maxChunkX = static_cast<int32_t>(std::ceil(maxX / s_ChunkSize));
+    int32_t maxChunkZ = static_cast<int32_t>(std::ceil(maxZ / s_ChunkSize));
+
+    // Clamp grid size (same as world.hlsl: max 32x32 chunks)
+    uint32_t sizeX = static_cast<uint32_t>(std::max(0, std::min(maxChunkX - minChunkX, 32)));
+    uint32_t sizeZ = static_cast<uint32_t>(std::max(0, std::min(maxChunkZ - minChunkZ, 32)));
+
+    outOffsetX = minChunkX;
+    outOffsetY = minChunkZ;
+    outSizeX = sizeX;
+    outSizeY = sizeZ;
+}
+
+// ==========================================
+// Execute
+// ==========================================
 
 void ComputeMeshRenderModule::Execute(double deltaTime, cauldron::CommandList* pCmdList)
 {
+    m_PreviousTime = m_Time;
     m_Time += static_cast<uint32_t>(deltaTime * 1000.0);
 
     const auto  upscaleState = GetFramework()->GetUpscalingState();
@@ -161,8 +455,14 @@ void ComputeMeshRenderModule::Execute(double deltaTime, cauldron::CommandList* p
         height = resInfo.RenderHeight;
     }
 
-    // Render all enabled geometry types.
-    // Only the first pass clears the render targets.
+    if (m_UseWorldGen)
+    {
+        // World-gen mode: terrain-aware procedural generation
+        ExecuteWorldGen(deltaTime, pCmdList, width, height);
+        return;
+    }
+
+    // Simple mode: grid-based instance placement
     bool firstPass = true;
 
     if (m_RenderCube)
@@ -214,6 +514,177 @@ void ComputeMeshRenderModule::Execute(double deltaTime, cauldron::CommandList* p
         ResourceBarrier(pCmdList, static_cast<uint32_t>(barriers.size()), barriers.data());
     }
 }
+
+// ==========================================
+// World-Gen Execution
+// ==========================================
+
+void ComputeMeshRenderModule::ExecuteWorldGen(
+    double deltaTime,
+    cauldron::CommandList* pCmdList,
+    uint32_t width,
+    uint32_t height)
+{
+    GPUScopedProfileCapture worldGenMarker(pCmdList, L"World-Gen EI");
+
+    const auto* currentCamera = GetScene()->GetCurrentCamera();
+
+    // --- Fill EICBData ---
+    EICBData cbData = {};
+    cbData.ViewProjection         = currentCamera->GetProjection() * currentCamera->GetView();
+    cbData.PreviousViewProjection = currentCamera->GetPrevProjectionJittered() * currentCamera->GetPreviousView();
+    cbData.InverseViewProjection  = InverseMatrix(cbData.ViewProjection);
+    cbData.CameraPosition         = currentCamera->GetCameraTranslation();
+    cbData.PreviousCameraPosition = InverseMatrix(currentCamera->GetPreviousView()).getCol3();
+    cbData.ShaderTime             = m_Time;
+    cbData.PreviousShaderTime     = m_PreviousTime;
+    cbData.WindStrength           = m_WindStrength;
+    cbData.WindDirection          = DEG_TO_RAD(m_WindDirection);
+
+    // CPU-side chunk grid calculation
+    int32_t chunkOffsetX, chunkOffsetY;
+    uint32_t chunkSizeX, chunkSizeY;
+    ComputeChunkGrid(currentCamera, chunkOffsetX, chunkOffsetY, chunkSizeX, chunkSizeY);
+
+    cbData.ChunkGridOffsetX = chunkOffsetX;
+    cbData.ChunkGridOffsetY = chunkOffsetY;
+    cbData.ChunkGridSizeX   = chunkSizeX;
+    cbData.ChunkGridSizeY   = chunkSizeY;
+
+    // Compute total number of tiles to dispatch
+    uint32_t numTilesX = chunkSizeX * s_TilesPerChunk;
+    uint32_t numTilesY = chunkSizeY * s_TilesPerChunk;
+
+    // Upload CB data
+    BufferAddressInfo cbInfo = GetDynamicBufferPool()->AllocConstantBuffer(sizeof(cbData), &cbData);
+
+    // --- Pass 0: Clear Counters ---
+    {
+        GPUScopedProfileCapture marker(pCmdList, L"EI Clear Counters");
+
+        m_pWorldGenComputeParamSet->UpdateRootConstantBuffer(&cbInfo, 0);
+        m_pWorldGenComputeParamSet->Bind(pCmdList, m_pClearCountersPipeline);
+        SetPipelineState(pCmdList, m_pClearCountersPipeline);
+
+        Dispatch(pCmdList, 1, 1, 1);
+    }
+
+    // UAV Barriers after clear
+    {
+        Barrier uavBarriers[] = {
+            Barrier::UAV(m_pCounterBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenMushroomBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenMushroomArgs->GetResource()),
+        };
+        ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
+    }
+
+    // --- Pass 1: Generate Instances ---
+    if (numTilesX > 0 && numTilesY > 0)
+    {
+        GPUScopedProfileCapture marker(pCmdList, L"EI Generate Instances");
+
+        m_pWorldGenComputeParamSet->Bind(pCmdList, m_pGenerateInstancesPipeline);
+        SetPipelineState(pCmdList, m_pGenerateInstancesPipeline);
+
+        Dispatch(pCmdList, numTilesX, numTilesY, 1);
+    }
+
+    // UAV Barriers after generate
+    {
+        Barrier uavBarriers[] = {
+            Barrier::UAV(m_pCounterBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenMushroomBuffer->GetResource()),
+        };
+        ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
+    }
+
+    // --- Pass 2: Finalize Args ---
+    {
+        GPUScopedProfileCapture marker(pCmdList, L"EI Finalize Args");
+
+        m_pWorldGenComputeParamSet->Bind(pCmdList, m_pFinalizeArgsPipeline);
+        SetPipelineState(pCmdList, m_pFinalizeArgsPipeline);
+
+        Dispatch(pCmdList, 1, 1, 1);
+    }
+
+    // UAV Barrier on indirect args + transition to IndirectArgument
+    {
+        Barrier uavBarrier = Barrier::UAV(m_pWorldGenMushroomArgs->GetResource());
+        ResourceBarrier(pCmdList, 1, &uavBarrier);
+
+        Barrier argsTransition = Barrier::Transition(
+            m_pWorldGenMushroomArgs->GetResource(),
+            ResourceState::UnorderedAccess,
+            ResourceState::IndirectArgument);
+        ResourceBarrier(pCmdList, 1, &argsTransition);
+    }
+
+    // --- Pass 3: Render ---
+    {
+        GPUScopedProfileCapture marker(pCmdList, L"EI Render");
+
+        // Transition render targets
+        std::vector<Barrier> rtBarriers;
+        rtBarriers.push_back(Barrier::Transition(m_pRenderTarget->GetResource(),
+            ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource,
+            ResourceState::RenderTargetResource));
+        rtBarriers.push_back(Barrier::Transition(m_pDepthTarget->GetResource(),
+            ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource,
+            ResourceState::DepthWrite));
+        ResourceBarrier(pCmdList, static_cast<uint32_t>(rtBarriers.size()), rtBarriers.data());
+
+        // Clear
+        float clearColor[4] = {0.2f, 0.3f, 0.4f, 1.0f};
+        ClearRenderTarget(pCmdList, &m_pRenderTargetRasterView->GetResourceView(), clearColor);
+        ClearDepthStencil(pCmdList, &m_pDepthRasterView->GetResourceView(), 1.0f);
+
+        // Begin raster
+        const cauldron::RasterView* rasterViews[] = { m_pRenderTargetRasterView };
+        BeginRaster(pCmdList, 1, rasterViews, m_pDepthRasterView, nullptr);
+        SetViewportScissorRect(pCmdList, 0, 0, width, height, 0.f, 1.f);
+
+        // Get ID3D12GraphicsCommandList6 for mesh shader commands
+        ID3D12GraphicsCommandList6* cmdList6 = nullptr;
+        pCmdList->GetImpl()->DX12CmdList()->QueryInterface(IID_PPV_ARGS(&cmdList6));
+
+        // Bind mesh shader parameters
+        BufferAddressInfo meshCbInfo = GetDynamicBufferPool()->AllocConstantBuffer(sizeof(cbData), &cbData);
+        m_pWorldGenMeshParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+        m_pWorldGenMeshParamSet->Bind(pCmdList, nullptr);
+
+        // Mushroom: SetPSO + ExecuteIndirect
+        cmdList6->SetPipelineState(m_pWorldGenMushroomPSO);
+
+        ID3D12Resource* argsResource = const_cast<ID3D12Resource*>(
+            m_pWorldGenMushroomArgs->GetResource()->GetImpl()->DX12Resource());
+        cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, argsResource, 0, nullptr, 0);
+
+        // (Future phases: more SetPSO + ExecuteIndirect calls here for other geometry types)
+
+        cmdList6->Release();
+        EndRaster(pCmdList, nullptr);
+
+        // Reverse render target transitions
+        for (auto& barrier : rtBarriers)
+            std::swap(barrier.DestState, barrier.SourceState);
+        ResourceBarrier(pCmdList, static_cast<uint32_t>(rtBarriers.size()), rtBarriers.data());
+    }
+
+    // Transition indirect args back to UAV for next frame
+    {
+        Barrier argsTransition = Barrier::Transition(
+            m_pWorldGenMushroomArgs->GetResource(),
+            ResourceState::IndirectArgument,
+            ResourceState::UnorderedAccess);
+        ResourceBarrier(pCmdList, 1, &argsTransition);
+    }
+}
+
+// ==========================================
+// Simple Mode: ExecuteGeometryPass
+// ==========================================
 
 void ComputeMeshRenderModule::ExecuteGeometryPass(
     GeometryPipeline& pipeline,

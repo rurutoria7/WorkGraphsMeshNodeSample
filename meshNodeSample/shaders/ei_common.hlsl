@@ -1,0 +1,223 @@
+// Execute Indirect Pipeline - Common HLSL Header
+// Phase I.B: World-gen procedural pipeline
+//
+// This replaces common.hlsl for the EI pipeline.
+// Includes terrain/biome logic and defines UAV/SRV buffer bindings.
+
+#pragma once
+
+// ==========================================
+// EI Constant Buffer (matches EICBData in C++)
+// ==========================================
+
+cbuffer EICBData : register(b0)
+{
+    matrix ViewProjection;
+    matrix PreviousViewProjection;
+    matrix InverseViewProjection;
+    float4 CameraPosition;
+    float4 PreviousCameraPosition;
+    uint   ShaderTime;
+    uint   PreviousShaderTime;
+    float  WindStrength;
+    float  WindDirection;
+    int    ChunkGridOffsetX;
+    int    ChunkGridOffsetY;
+    uint   ChunkGridSizeX;
+    uint   ChunkGridSizeY;
+}
+
+// ==========================================
+// Include utility libraries
+// ==========================================
+
+#include "utils.hlsl"
+#include "heightmap.hlsl"
+
+// ==========================================
+// Constants (same as common.hlsl)
+// ==========================================
+
+// Counter indices (byte offsets = index * 4)
+#define COUNTER_MUSHROOM   0
+#define COUNTER_FLOWER     1
+#define COUNTER_BEE        2
+#define COUNTER_BUTTERFLY  3
+#define COUNTER_COUNT      4
+
+// Max world-gen instances per type
+#define MAX_WORLDGEN_MUSHROOM_INSTANCES  8192
+#define MAX_WORLDGEN_FLOWER_INSTANCES    16384
+#define MAX_WORLDGEN_BEE_INSTANCES       2048
+#define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
+
+// World grid definitions (DO NOT CHANGE - must match common.hlsl)
+static const uint grassPatchesPerDetailedTile = 16;
+static const uint detailedTilesPerTile        = 8;
+static const uint tilesPerChunk               = 8;
+
+// World grid sizes derived from grass blade spacing
+static const float grassSpacing     = 0.25;
+static const float detailedTileSize = grassPatchesPerDetailedTile * grassSpacing;
+static const float tileSize         = detailedTilesPerTile * detailedTileSize;
+static const float chunkSize        = tilesPerChunk * tileSize;
+
+// Distance limits for procedural generation
+static const float worldGridMaxDistance = 2000.f;
+
+static const float denseGrassMaxDistance  = 80.f;
+static const float sparseGrassMaxDistance = 250.f;
+
+static const float flowerMaxDistance         = 300.f;
+static const float flowerSparseStartDistance = 100.f;
+
+static const float mushroomMaxDistance = denseGrassMaxDistance;
+
+static const float butterflyMaxDistance       = 25.f;
+static const float butterflyFadeStartDistance = 20.f;
+static const float beeMaxDistance             = 40.f;
+static const float beeFadeStartDistance       = 30.f;
+
+// Radius of curved world
+static const float earthRadius = 6000.f;
+
+// Max mushrooms per detailed tile
+static const uint maxMushroomsPerDetailedTile = 3;
+
+// ==========================================
+// Instance data structures
+// ==========================================
+
+struct MushroomInstanceData
+{
+    float4 Position;    // xyz = world position, w = reserved
+};
+
+// D3D12_DISPATCH_MESH_ARGUMENTS
+struct DispatchMeshArguments
+{
+    uint ThreadGroupCountX;
+    uint ThreadGroupCountY;
+    uint ThreadGroupCountZ;
+};
+
+// ==========================================
+// UAV / SRV Buffer Declarations
+// ==========================================
+
+RWByteAddressBuffer                      g_Counters             : register(u0);
+RWStructuredBuffer<MushroomInstanceData> g_MushroomInstances    : register(u1);
+RWStructuredBuffer<DispatchMeshArguments> g_MushroomIndirectArgs : register(u2);
+
+// ==========================================
+// Common accessor functions
+// ==========================================
+
+float3 GetCameraPosition()
+{
+    return CameraPosition.xyz;
+}
+
+float3 GetPreviousCameraPosition()
+{
+    return PreviousCameraPosition.xyz;
+}
+
+ClipPlanes ComputeClipPlanes()
+{
+    return ComputeClipPlanes(ViewProjection);
+}
+
+uint GetTime()
+{
+    return ShaderTime;
+}
+
+uint GetPreviousTime()
+{
+    return PreviousShaderTime;
+}
+
+float GetWindStrength()
+{
+    return WindStrength;
+}
+
+float GetWindDirection()
+{
+    return WindDirection;
+}
+
+// ==========================================
+// Curved world functions (from common.hlsl)
+// ==========================================
+
+float3 GetCurvedWorldSpacePosition(in float3 worldSpacePosition, in bool previousCenter = false)
+{
+    const float2 center           = previousCenter ? GetPreviousCameraPosition().xz : GetCameraPosition().xz;
+    const float2 centerToPos      = worldSpacePosition.xz - center;
+    const float  distanceToCenter = length(centerToPos);
+    const float2 direction        = centerToPos / max(distanceToCenter, 0.001);
+
+    const float alpha = distanceToCenter / earthRadius;
+    const float s     = sin(alpha);
+    const float c     = cos(alpha);
+
+    const float3 curvedPosUp = normalize(float3(direction.x * s, c, direction.y * s));
+    const float3 centerToCurvedPos =
+        float3(direction.x * s * earthRadius, (c * earthRadius) - earthRadius, direction.y * s * earthRadius);
+
+    const float heightScale = smoothstep(2000, 1000, distanceToCenter);
+
+    return float3(center.x, 0, center.y) + centerToCurvedPos +
+           curvedPosUp * worldSpacePosition.y * heightScale;
+}
+
+// Bounding box for a grid element on curved world
+AxisAlignedBoundingBox GetGridBoundingBox(in int2  gridPosition,
+                                          in float elementSize,
+                                          in float minHeight,
+                                          in float maxHeight)
+{
+    AxisAlignedBoundingBox result;
+
+    const float3 minWorldPosition = float3(gridPosition.x, 0, gridPosition.y) * elementSize;
+    const float3 maxWorldPosition = float3(gridPosition.x + 1, 0, gridPosition.y + 1) * elementSize;
+
+    result.min = GetCurvedWorldSpacePosition(minWorldPosition) + float3(0, minHeight, 0);
+    result.max = GetCurvedWorldSpacePosition(maxWorldPosition) + float3(0, maxHeight, 0);
+
+    return result;
+}
+
+// ==========================================
+// HasTree (ported from biomes.hlsl)
+// ==========================================
+
+bool HasTree(in int2 detailedTileGridPosition, out int outTreeType, out float2 outTreePosition)
+{
+    outTreeType     = -1;
+    outTreePosition = 1.f / 0.f;  // +inf
+
+    const float2 detailedTileWorldPosition = detailedTileGridPosition * detailedTileSize;
+
+    const uint seed = CombineSeed(asuint(detailedTileGridPosition.x), asuint(detailedTileGridPosition.y));
+
+    const float3 biomeWeight = GetBiomeWeights(detailedTileWorldPosition);
+
+    // check if woodlands is the dominant biome
+    if ((biomeWeight.y < biomeWeight.x) || (biomeWeight.y < biomeWeight.z)) {
+        return false;
+    }
+
+    const float3 terrainNormal = GetTerrainNormal(detailedTileWorldPosition);
+
+    const float2 randomOffset = float2(Random(seed, 82347), Random(seed, 9780));
+
+    outTreeType     = ((biomeWeight.x > 0.4) || (terrainNormal.y < 0.85)) ? 1 : 0;
+    outTreePosition = detailedTileWorldPosition + randomOffset * detailedTileSize;
+
+    return (Random(seed, 7982) > 0.1) &&             // Randomly limit tree occurance
+           (Random(seed, 28937) < biomeWeight.y) &&   // Only place trees in woodland biome
+           (terrainNormal.y > 0.65);                   // Don't place trees on very steep slopes
+}

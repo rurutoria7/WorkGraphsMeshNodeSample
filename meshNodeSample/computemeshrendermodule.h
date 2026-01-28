@@ -3,11 +3,16 @@
 // Milestone 1.B: Flower
 // Milestone 1.C: Mushroom + Simultaneous Rendering
 // Milestone 1.D: Bee
+// Phase I.B: World-gen procedural pipeline via ExecuteIndirect
 //
 // Renders multiple procedural geometry types simultaneously using:
 // - Compute Shader to generate instance data
 // - Mesh Shader for procedural geometry
 // - ExecuteIndirect for GPU-driven rendering
+//
+// Two modes:
+// - Simple mode: grid-based instance placement (original milestones)
+// - World-gen mode: terrain-aware procedural generation (Phase I.B+)
 
 #pragma once
 
@@ -24,6 +29,7 @@
 namespace cauldron
 {
     class Buffer;
+    class CameraComponent;
     class ParameterSet;
     class PipelineObject;
     class RasterView;
@@ -43,7 +49,7 @@ public:
 
 private:
     // ==========================================
-    // Per-geometry-type pipeline data
+    // Per-geometry-type pipeline data (simple mode)
     // ==========================================
     struct GeometryPipeline
     {
@@ -66,7 +72,7 @@ private:
 
     void InitRenderTargets();
 
-    // Generic helpers
+    // Generic helpers (simple mode)
     void InitGeometryComputePipelines(
         GeometryPipeline& pipeline,
         const wchar_t* rootSigName,
@@ -104,6 +110,19 @@ private:
     void CleanupPipeline(GeometryPipeline& pipeline);
 
     // ==========================================
+    // World-gen EI pipeline (Phase I.B)
+    // ==========================================
+    void InitWorldGenPipeline();
+    void ExecuteWorldGen(double deltaTime, cauldron::CommandList* pCmdList,
+                         uint32_t width, uint32_t height);
+    void CleanupWorldGenPipeline();
+
+    // CPU-side frustum calculation (ported from World node in world.hlsl)
+    void ComputeChunkGrid(const cauldron::CameraComponent* cam,
+                          int32_t& outOffsetX, int32_t& outOffsetY,
+                          uint32_t& outSizeX, uint32_t& outSizeY);
+
+    // ==========================================
     // Render targets
     // ==========================================
     const cauldron::Texture*    m_pRenderTarget = nullptr;
@@ -112,7 +131,7 @@ private:
     const cauldron::RasterView* m_pDepthRasterView = nullptr;
 
     // ==========================================
-    // Geometry Pipelines
+    // Simple Mode Geometry Pipelines
     // ==========================================
     GeometryPipeline m_CubePipeline;
     GeometryPipeline m_FlowerPipeline;
@@ -120,12 +139,38 @@ private:
     GeometryPipeline m_BeePipeline;
 
     // ==========================================
+    // World-Gen EI Pipeline Resources
+    // ==========================================
+
+    // Compute pipelines
+    cauldron::RootSignature*  m_pWorldGenComputeRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenComputeParamSet = nullptr;
+    cauldron::PipelineObject* m_pClearCountersPipeline = nullptr;
+    cauldron::PipelineObject* m_pGenerateInstancesPipeline = nullptr;
+    cauldron::PipelineObject* m_pFinalizeArgsPipeline = nullptr;
+
+    // Mesh shader pipeline (mushroom world-gen)
+    cauldron::RootSignature*  m_pWorldGenMeshRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenMeshParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenMushroomPSO = nullptr;
+    ID3D12CommandSignature*   m_pWorldGenCommandSig = nullptr;
+
+    // GPU Buffers
+    cauldron::Buffer* m_pCounterBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenMushroomBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenMushroomArgs = nullptr;
+
+    // ==========================================
     // State
     // ==========================================
+    bool     m_UseWorldGen = true;       // Toggle between simple and world-gen mode
     bool     m_RenderCube = true;
     bool     m_RenderFlower = true;
     bool     m_RenderMushroom = true;
     bool     m_RenderBee = true;
     uint32_t m_InstanceCount = 64;
     uint32_t m_Time = 0;
+    uint32_t m_PreviousTime = 0;
+    float    m_WindStrength = 0.5f;
+    float    m_WindDirection = 45.0f;     // degrees
 };

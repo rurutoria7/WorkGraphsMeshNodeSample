@@ -1,0 +1,22 @@
+// Execute Indirect Pipeline - Clear Counters Compute Shader
+// Phase I.B: World-gen procedural pipeline
+//
+// Dispatched as (1,1,1) each frame to zero all counters and indirect args.
+
+#include "ei_common.hlsl"
+
+[numthreads(1, 1, 1)]
+void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
+{
+    // Clear all counter slots
+    [unroll]
+    for (uint i = 0; i < COUNTER_COUNT; ++i)
+    {
+        g_Counters.Store(i * 4, 0);
+    }
+
+    // Clear mushroom indirect args
+    g_MushroomIndirectArgs[0].ThreadGroupCountX = 0;
+    g_MushroomIndirectArgs[0].ThreadGroupCountY = 1;
+    g_MushroomIndirectArgs[0].ThreadGroupCountZ = 1;
+}

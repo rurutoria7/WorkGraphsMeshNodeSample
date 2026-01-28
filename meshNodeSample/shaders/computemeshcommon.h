@@ -5,6 +5,7 @@
 // Milestone 1.B: Procedural Flower Rendering
 // Milestone 1.C: Multiple Geometry Types (Mushroom)
 // Milestone 1.D: Bee Geometry
+// Phase I.B: World-gen procedural pipeline via ExecuteIndirect
 
 #pragma once
 
@@ -35,12 +36,29 @@
 #define BEE_MAX_INSTANCES 1024
 
 // ==========================================
+// World-Gen EI Pipeline Constants (Phase I.B)
+// ==========================================
+
+// Counter indices in the counter buffer (byte offsets = index * 4)
+#define COUNTER_MUSHROOM   0
+#define COUNTER_FLOWER     1
+#define COUNTER_BEE        2
+#define COUNTER_BUTTERFLY  3
+#define COUNTER_COUNT      4
+
+// Maximum world-gen instances per geometry type
+#define MAX_WORLDGEN_MUSHROOM_INSTANCES  8192
+#define MAX_WORLDGEN_FLOWER_INSTANCES    16384
+#define MAX_WORLDGEN_BEE_INSTANCES       2048
+#define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
+
+// ==========================================
 // Structures
 // ==========================================
 
 #if __cplusplus
 
-// Constant buffer data for compute mesh rendering
+// Constant buffer data for compute mesh rendering (simple grid mode)
 struct ComputeMeshCBData {
     Mat4     ViewProjection;
     Mat4     PreviousViewProjection;
@@ -48,6 +66,23 @@ struct ComputeMeshCBData {
     uint32_t InstanceCount;
     uint32_t Time;
     float    Padding[2];
+};
+
+// Constant buffer data for world-gen EI pipeline
+struct EICBData {
+    Mat4     ViewProjection;
+    Mat4     PreviousViewProjection;
+    Mat4     InverseViewProjection;
+    Vec4     CameraPosition;
+    Vec4     PreviousCameraPosition;
+    uint32_t ShaderTime;
+    uint32_t PreviousShaderTime;
+    float    WindStrength;
+    float    WindDirection;
+    int32_t  ChunkGridOffsetX;
+    int32_t  ChunkGridOffsetY;
+    uint32_t ChunkGridSizeX;
+    uint32_t ChunkGridSizeY;
 };
 
 // Per-instance data for Cube (Milestone 1.A)
@@ -80,7 +115,8 @@ struct DispatchMeshArguments {
 
 #else  // HLSL
 
-// Constant buffer for compute mesh rendering
+// Constant buffer for compute mesh rendering (simple grid mode)
+// Used by simple per-geometry compute shaders
 cbuffer ComputeMeshCBData : register(b0)
 {
     matrix ViewProjection;
@@ -90,6 +126,10 @@ cbuffer ComputeMeshCBData : register(b0)
     uint   Time;
     float  Padding[2];
 }
+
+// NOTE: EICBData is defined separately in ei_common.hlsl
+// because it uses a different cbuffer layout and cannot
+// coexist with ComputeMeshCBData in the same shader.
 
 // Per-instance data for Cube (Milestone 1.A)
 struct CubeInstanceData
