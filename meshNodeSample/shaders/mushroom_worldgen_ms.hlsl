@@ -1,9 +1,6 @@
 // Mushroom Mesh Shader - World-Gen Version (Phase I.B)
+// Ported from mushroommeshshader.hlsl for Execute Indirect pipeline.
 // Uses EI pipeline constant buffer and reads instances from StructuredBuffer.
-// Instance count is encoded in the ExecuteIndirect args (no explicit bound check needed
-// since each thread group corresponds to exactly one instance).
-
-#define PI 3.14159265359
 
 // ==========================================
 // EI Constant Buffer
@@ -26,6 +23,9 @@ cbuffer EICBData : register(b0)
     uint   ChunkGridSizeY;
 }
 
+// Include utils.hlsl for Random/CombineSeed functions (must match original)
+#include "utils.hlsl"
+
 // ==========================================
 // Instance Data
 // ==========================================
@@ -38,200 +38,327 @@ struct MushroomInstanceData
 StructuredBuffer<MushroomInstanceData> g_MushroomInstances : register(t0);
 
 // ==========================================
-// Mesh Shader Output
+// Mushroom Type Definitions (from original)
 // ==========================================
 
-static const uint kGroupSize = 64;
+struct ShroomType {
+    int hatPoints;
+    int stemPoints;
 
-// Stem: 2 hexagonal rings (6 verts each) = 12 verts, 12 triangles
-static const uint kStemRingPoints = 6;
-static const uint kStemVertices = kStemRingPoints * 2;  // 12
-static const uint kStemTriangles = kStemRingPoints * 2; // 12
+    float hatRingInnerRadius;
+    float hatRingOuterRadius;
+    float stemRingRadius;
 
-// Cap: outer ring (6 verts) + top vertex (1) = 7 verts, 6 triangles
-static const uint kCapRingPoints = 6;
-static const uint kCapVertices = kCapRingPoints + 1;  // 7
-static const uint kCapTriangles = kCapRingPoints;     // 6
+    float hatRingInnerDepth;
+    float hatRingOuterDepth;
 
-static const uint kNumVertices = kStemVertices + kCapVertices;    // 19
-static const uint kNumTriangles = kStemTriangles + kCapTriangles; // 18
+    float hatTilt;
+    float shroomCountBiasPow;
+    float positionNoise;
 
-struct MushroomVertexOutput
+    float3 stemColor;
+    float3 hatColor;
+};
+
+static const int numShroomTypes = 2;
+static const ShroomType shroomTypes[numShroomTypes] = {
+    {
+        // brown shroom
+        7,                              // int hatPoints;
+        5,                              // int stemPoints;
+        .25,                            // float hatRingInnerRadius;
+        .4,                             // float hatRingOuterRadius;
+        .1,                             // float stemRingRadius;
+        .075,                           // float hatRingInnerDepth;
+        .25,                            // float hatRingOuterDepth;
+        .65,                            // float hatTilt;
+        1,                              // float shroomCountBiasPow;
+        .025,                           // float positionNoise;
+        float3(0.33, 0.21, 0.14) * .8,  // float3 stemColor
+        float3(0.33, 0.21, 0.14) * .8   // float3 hatColor
+    },
+    {
+        // red shroom
+        8,                           // int hatPoints;
+        5,                           // int stemPoints;
+        .25,                         // float hatRingInnerRadius;
+        .4,                          // float hatRingOuterRadius;
+        .1,                          // float stemRingRadius;
+        .05,                         // float hatRingInnerDepth;
+        .15,                         // float hatRingOuterDepth;
+        .1,                          // float hatTilt;
+        1,                           // float shroomCountBiasPow;
+        .025,                        // float positionNoise;
+        float3(1, 1, 1) * .6,        // float3 stemColor
+        float3(.225, 0.05, 0.) * .5  // float3 hatColor
+    },
+};
+
+static const float radiusMin = 0.2;
+static const float radiusV   = 0.2;
+static const float scale     = .6;
+
+static const int mushroomGroupSize       = 128;
+static const int numOutputVerticesLimit  = 256;
+static const int numOutputTrianglesLimit = 192;
+
+static const int numOutputVertexIterations   = (numOutputVerticesLimit + (mushroomGroupSize - 1)) / mushroomGroupSize;
+static const int numOutputTriangleIterations = (numOutputTrianglesLimit + (mushroomGroupSize - 1)) / mushroomGroupSize;
+
+// Radius of curved world
+static const float earthRadius = 6000.f;
+
+// ==========================================
+// Mesh Shader Output (matches InsectVertex)
+// ==========================================
+
+struct MushroomVertex
 {
-    float4 Position : SV_POSITION;
-    float3 WorldPosition : POSITION0;
-    float3 Normal : NORMAL0;
-    float3 Color : COLOR0;
+    float4 clipSpacePosition : SV_POSITION;
+    float3 objectSpacePosition : POSITION0;
+    float2 clipSpaceMotion : TEXCOORD0;
+    float3 color : NORMAL0;
+};
+
+// G-Buffer output for deferred rendering
+struct DeferredPixelShaderOutput
+{
+    float4 baseColor : SV_Target0;
+    float4 normal : SV_Target1;
+    float2 motion : SV_Target2;
 };
 
 // ==========================================
 // Utility Functions
 // ==========================================
 
-uint Hash(uint seed)
+float3 GetCameraPositionLocal()
 {
-    seed = (seed ^ 61u) ^ (seed >> 16u);
-    seed *= 9u;
-    seed = seed ^ (seed >> 4u);
-    seed *= 0x27d4eb2du;
-    seed = seed ^ (seed >> 15u);
-    return seed;
+    return CameraPosition.xyz;
 }
 
-float Random(uint seed)
+float3 GetPreviousCameraPositionLocal()
 {
-    return Hash(seed) / float(0xFFFFFFFF);
+    return PreviousCameraPosition.xyz;
+}
+
+// Computes position on curved world relative to current camera position
+float3 GetCurvedWorldSpacePosition(in float3 worldSpacePosition, in bool previousCenter = false)
+{
+    const float2 center           = previousCenter ? GetPreviousCameraPositionLocal().xz : GetCameraPositionLocal().xz;
+    const float2 centerToPos      = worldSpacePosition.xz - center;
+    const float  distanceToCenter = length(centerToPos);
+    const float2 direction        = centerToPos / max(distanceToCenter, 0.001);
+
+    const float alpha = distanceToCenter / earthRadius;
+    const float s     = sin(alpha);
+    const float c     = cos(alpha);
+
+    const float3 curvedPosUp = normalize(float3(direction.x * s, c, direction.y * s));
+    const float3 centerToCurvedPos =
+        float3(direction.x * s * earthRadius, (c * earthRadius) - earthRadius, direction.y * s * earthRadius);
+
+    const float heightScale = smoothstep(2000, 1000, distanceToCenter);
+
+    return float3(center.x, 0, center.y) + centerToCurvedPos +
+           curvedPosUp * worldSpacePosition.y * heightScale;
+}
+
+// Compute clip space position and motion vector
+void ComputeClipSpacePositionAndMotion(
+    inout MushroomVertex vertex,
+    in float3 worldSpacePosition)
+{
+    const float3 curvedWorldSpacePosition         = GetCurvedWorldSpacePosition(worldSpacePosition);
+    const float3 previousCurvedWorldSpacePosition = GetCurvedWorldSpacePosition(worldSpacePosition, true);
+
+    vertex.clipSpacePosition = mul(ViewProjection, float4(curvedWorldSpacePosition, 1));
+
+    const float4 previousClipSpacePosition =
+        mul(PreviousViewProjection, float4(previousCurvedWorldSpacePosition, 1));
+    vertex.clipSpaceMotion = (previousClipSpacePosition.xy / previousClipSpacePosition.w) -
+                             (vertex.clipSpacePosition.xy / vertex.clipSpacePosition.w);
 }
 
 // ==========================================
-// Mesh Shader
+// Mesh Shader (ported from original)
 // ==========================================
 
-[NumThreads(kGroupSize, 1, 1)]
+[NumThreads(mushroomGroupSize, 1, 1)]
 [OutputTopology("triangle")]
 void MushroomWorldGenMS(
     uint gtid : SV_GroupThreadID,
     uint gid : SV_GroupID,
-    out indices uint3 tris[kNumTriangles],
-    out vertices MushroomVertexOutput verts[kNumVertices])
+    out indices uint3 tris[numOutputTrianglesLimit],
+    out vertices MushroomVertex verts[numOutputVerticesLimit])
 {
-    // Each group = one mushroom instance (count already in indirect args)
-    uint instanceIndex = gid;
+    // Each group = one mushroom patch instance
+    MushroomInstanceData instance = g_MushroomInstances[gid];
+    const float3 patchCenter = instance.Position.xyz;
 
-    SetMeshOutputCounts(kNumVertices, kNumTriangles);
+    const int seed = CombineSeed(asuint(patchCenter.x), asuint(patchCenter.z));
 
-    // Load instance data
-    MushroomInstanceData instance = g_MushroomInstances[instanceIndex];
-    float3 basePosition = instance.Position.xyz;
+    const int shroomType = numShroomTypes * Random(seed, 11002);
 
-    // Random properties based on position
-    uint seed = Hash(asuint(basePosition.x) ^ asuint(basePosition.z));
-    float stemHeight = 0.6 + Random(seed) * 0.5;           // 0.6 to 1.1
-    float stemRadius = 0.08 + Random(seed ^ 1111u) * 0.04; // 0.08 to 0.12
-    float capRadius = 0.3 + Random(seed ^ 2222u) * 0.2;    // 0.3 to 0.5
-    float capHeight = 0.15 + Random(seed ^ 3333u) * 0.1;   // 0.15 to 0.25
+    const int vertsPerStem = 2 * shroomTypes[shroomType].stemPoints;
+    const int vertsPerHat = 2 * shroomTypes[shroomType].hatPoints + 1;
+    const int vertsPerShroom = vertsPerStem + vertsPerHat;
 
-    // Colors: brown stem, red/brown cap
-    float3 stemColor;
-    float3 capColor;
-    uint colorType = (seed ^ 4444u) % 3;
-    if (colorType == 0)
+    const int trisPerStem = 2 * shroomTypes[shroomType].stemPoints;
+    const int trisPerHat = 3 * shroomTypes[shroomType].hatPoints;
+    const int trisPerShroom = trisPerStem + trisPerHat;
+
+    const int maxNumShrooms = min(numOutputVerticesLimit / vertsPerShroom, numOutputTrianglesLimit / trisPerShroom);
+
+    const float radiusLookup[5] = {
+        shroomTypes[shroomType].stemRingRadius,
+        shroomTypes[shroomType].stemRingRadius,
+        0.,
+        shroomTypes[shroomType].hatRingInnerRadius,
+        shroomTypes[shroomType].hatRingOuterRadius,
+    };
+    const float heightLookup[5] = {
+        0.,
+        0.1,
+        .2,
+        .2 - shroomTypes[shroomType].hatRingInnerDepth,
+        .2 - shroomTypes[shroomType].hatRingOuterDepth,
+    };
+
+    const int numShrooms =
+        min(maxNumShrooms, 1 + maxNumShrooms * pow(Random(seed, 99990001), shroomTypes[shroomType].shroomCountBiasPow));
+
+    const int vertexCount   = numShrooms * vertsPerShroom;
+    const int triangleCount = numShrooms * trisPerShroom;
+
+    SetMeshOutputCounts(vertexCount, triangleCount);
+
+    // Generate triangles
+    [[unroll]]
+    for (int i = 0; i < numOutputTriangleIterations; ++i)
     {
-        stemColor = float3(0.8, 0.7, 0.5);  // Light brown stem
-        capColor = float3(0.7, 0.15, 0.05); // Red cap
-    }
-    else if (colorType == 1)
-    {
-        stemColor = float3(0.6, 0.5, 0.35); // Brown stem
-        capColor = float3(0.5, 0.35, 0.2);  // Brown cap
-    }
-    else
-    {
-        stemColor = float3(0.9, 0.85, 0.7); // White stem
-        capColor = float3(0.8, 0.6, 0.1);   // Yellow cap
-    }
+        const int triId = gtid + mushroomGroupSize * i;
 
-    // ==========================================
-    // Generate stem vertices (hexagonal prism)
-    // ==========================================
-    if (gtid < kStemVertices)
-    {
-        uint ringIndex = gtid / kStemRingPoints;  // 0 = bottom, 1 = top
-        uint vertIndex = gtid % kStemRingPoints;
+        if (triId < triangleCount) {
+            const int shroomIdx = triId / trisPerShroom;
+            int ti              = triId % trisPerShroom;
 
-        float angle = vertIndex * (2.0 * PI / kStemRingPoints);
-        float y = ringIndex * stemHeight;
-        float radius = stemRadius * (1.0 - ringIndex * 0.2);  // Slight taper
+            const bool isHat = ti < trisPerHat;
 
-        float3 localPos = float3(cos(angle) * radius, y, sin(angle) * radius);
-        float3 worldPos = basePosition + localPos;
+            if (!isHat) {
+                ti -= trisPerHat;
+            }
 
-        MushroomVertexOutput vert;
-        vert.WorldPosition = worldPos;
-        vert.Position = mul(ViewProjection, float4(worldPos, 1.0));
-        vert.Normal = normalize(float3(cos(angle), 0.0, sin(angle)));
-        vert.Color = stemColor * (0.5 + 0.5 * ringIndex);  // Darker at bottom
+            const int points = isHat ? shroomTypes[shroomType].hatPoints : shroomTypes[shroomType].stemPoints;
+            const int ring   = ti / points;
 
-        verts[gtid] = vert;
-    }
+            const int baseVertex = isHat ? (1 + (ring == 2) * points) : (vertsPerHat + ring * points);
 
-    // ==========================================
-    // Generate cap vertices (cone: outer ring + top)
-    // ==========================================
-    if (gtid >= kStemVertices && gtid < kNumVertices)
-    {
-        uint capVertIndex = gtid - kStemVertices;
+            const int vi = ti - ring * points;
 
-        float3 localPos;
-        float3 normal;
+            const int a = baseVertex + vi;
+            const int b = baseVertex + ((vi + 1) % points);
+            int       c = (ring == 1) ? b : a;
+            c += ((ring == 1) ^ !isHat) ? points : -points;
+            c = max(c, 0);
 
-        if (capVertIndex < kCapRingPoints)
-        {
-            // Outer ring vertices
-            float angle = capVertIndex * (2.0 * PI / kCapRingPoints);
-            localPos = float3(cos(angle) * capRadius, stemHeight - 0.05, sin(angle) * capRadius);
-            normal = normalize(float3(cos(angle), 0.3, sin(angle)));
+            tris[triId] = shroomIdx * vertsPerShroom + uint3(a, b, c);
         }
-        else
-        {
-            // Top vertex
-            localPos = float3(0.0, stemHeight + capHeight, 0.0);
-            normal = float3(0.0, 1.0, 0.0);
+    }
+
+    // Generate vertices
+    [[unroll]]
+    for (int i = 0; i < numOutputVertexIterations; ++i)
+    {
+        const int vertId = gtid + mushroomGroupSize * i;
+
+        if (vertId < vertexCount) {
+            const int shroomIdx = vertId / vertsPerShroom;
+            int vi              = vertId % vertsPerShroom;
+            float3    pos       = float3(0, 0, 0);
+            bool      isHat     = vi < vertsPerHat;
+
+            vi -= (!isHat) * vertsPerHat;
+
+            int points = isHat ? shroomTypes[shroomType].hatPoints : shroomTypes[shroomType].stemPoints;
+
+            int ring = (vi + (shroomTypes[shroomType].hatPoints - 1) * isHat) / points;
+
+            float angle = frac((vi - isHat) / float(points));
+
+            angle += (isHat && ring == 2) * -1. / (2 * points);
+
+            angle *= 2 * PI;
+
+            float radius = radiusLookup[2 * isHat + ring];
+
+            pos.x += radius * cos(angle);
+            pos.y += heightLookup[2 * isHat + ring];
+            pos.z += radius * sin(angle);
+
+            float theta = 2 * PI * shroomIdx / numShrooms + .1 * Random(seed, shroomIdx) * PI * 2;
+            float rad   = sqrt(Random(seed, 19, shroomIdx)) * shroomTypes[shroomType].hatTilt;
+
+            float3 offset = float3(sin(theta), 0, cos(theta));
+            float3 dir    = rad * offset;
+
+            dir.y = sqrt(1 - dir.x * dir.x - dir.z * dir.z);
+
+            float3x3 rotation;
+            rotation[0] = normalize(cross(dir, float3(0, 0, 1)));
+            rotation[1] = dir;
+            rotation[2] = normalize(cross(rotation[0], dir));
+            rotation[0] = normalize(cross(dir, rotation[2]));
+
+            if (isHat) {
+                // add a little bit of noise
+                pos.x += shroomTypes[shroomType].positionNoise * (2. * Random(vertId, 0xFEFA, seed) - 1.);
+                pos.y += shroomTypes[shroomType].positionNoise * (2. * Random(vertId, 0xFEFB, seed) - 1.);
+                pos.z += shroomTypes[shroomType].positionNoise * (2. * Random(vertId, 0xFEFC, seed) - 1.);
+
+                pos = mul(transpose(rotation), pos);
+            }
+
+            float r = Random(seed, 877, shroomIdx);
+
+            float distance = radiusMin + radiusV * r;
+
+            static const float heightMin = .5;
+            static const float heightV   = 1.;
+            if (isHat || ring == 1) {
+                pos.y += heightMin + heightV * (1 - r);
+            }
+
+            MushroomVertex vertex;
+            vertex.color.rgb = isHat ? shroomTypes[shroomType].hatColor : shroomTypes[shroomType].stemColor;
+            if (!isHat && ring == 0) {
+                vertex.color.xyz *= .1;
+            }
+            vertex.color.rgb *= 3.5;
+
+            vertex.objectSpacePosition = scale * pos + distance * offset;
+
+            ComputeClipSpacePositionAndMotion(vertex, patchCenter + vertex.objectSpacePosition);
+
+            verts[vertId] = vertex;
         }
-
-        float3 worldPos = basePosition + localPos;
-
-        MushroomVertexOutput vert;
-        vert.WorldPosition = worldPos;
-        vert.Position = mul(ViewProjection, float4(worldPos, 1.0));
-        vert.Normal = normal;
-        vert.Color = capColor;
-
-        verts[gtid] = vert;
-    }
-
-    // ==========================================
-    // Generate stem triangles
-    // ==========================================
-    if (gtid < kStemTriangles)
-    {
-        uint side = gtid / 2;
-        uint triInSide = gtid % 2;
-
-        uint bottomLeft = side;
-        uint bottomRight = (side + 1) % kStemRingPoints;
-        uint topLeft = side + kStemRingPoints;
-        uint topRight = (side + 1) % kStemRingPoints + kStemRingPoints;
-
-        if (triInSide == 0)
-            tris[gtid] = uint3(bottomLeft, topLeft, bottomRight);
-        else
-            tris[gtid] = uint3(bottomRight, topLeft, topRight);
-    }
-
-    // ==========================================
-    // Generate cap triangles (cone from ring to top)
-    // ==========================================
-    if (gtid >= kStemTriangles && gtid < kNumTriangles)
-    {
-        uint capTriIndex = gtid - kStemTriangles;
-
-        uint topVertex = kStemVertices + kCapRingPoints;  // The top vertex
-        uint ring1 = kStemVertices + capTriIndex;
-        uint ring2 = kStemVertices + ((capTriIndex + 1) % kCapRingPoints);
-
-        tris[gtid] = uint3(ring1, topVertex, ring2);
     }
 }
 
 // ==========================================
-// Pixel Shader
+// Pixel Shader (ported from insectpixelshader.hlsl)
 // ==========================================
 
-float4 MushroomWorldGenPS(MushroomVertexOutput input) : SV_Target0
+DeferredPixelShaderOutput MushroomWorldGenPS(MushroomVertex input)
 {
-    float3 lightDir = normalize(float3(0.5, 1.0, 0.3));
-    float ndotl = max(0.3, dot(input.Normal, lightDir));
+    DeferredPixelShaderOutput output;
 
-    return float4(input.Color * ndotl, 1.0);
+    // Compute normal from object space position derivatives
+    float3 normal = normalize(cross(ddx(input.objectSpacePosition), ddy(input.objectSpacePosition)));
+
+    output.normal = float4(normal, 1);
+    output.motion = input.clipSpaceMotion;
+    output.baseColor = float4(input.color, 1);
+
+    return output;
 }

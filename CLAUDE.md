@@ -23,7 +23,7 @@ Pass 3: ExecuteIndirect → Mesh Shaders (per geometry type)
 ```
 
 **实现状态**: 见 `docs/ei-pipeline-plan.md` 和 `docs/ei-pipeline-dag.md`
-- Phase 1: Mushroom ✅ COMPLETED
+- Phase 1: Mushroom
 - Phase 2-3: Flowers, Bees, Butterflies (Standard MS)
 - Phase 4: Grass (Separate CS Pass for dense grass)
 - Phase 5: Trees (Amplification Shader + MS), Rocks
@@ -35,9 +35,6 @@ Pass 3: ExecuteIndirect → Mesh Shaders (per geometry type)
 - `shaders/*_worldgen_ms.hlsl`: World-gen mesh shaders
 
 ## Key Technical Details
-- **Shader Model 6.8+**, DXC 运行时编译
-- **G-Buffer**: Color, Normal, Motion Vector, Depth
-- **FSR2**: 时域上采样和抗锯齿
 - **共享结构体**: `workgraphcommon.h` / `computemeshcommon.h` (C++/HLSL 预处理器宏)
 
 ## Common Tasks
@@ -48,4 +45,5 @@ Pass 3: ExecuteIndirect → Mesh Shaders (per geometry type)
 3. 在 `computemeshrendermodule.cpp` 添加 buffer、PSO、ExecuteIndirect 调用
 
 ## Important Notes
+- 目標是確保渲染結果與原始毫無二致
 - 編譯、執行並驗證請交由使用者來執行並回報結果。
