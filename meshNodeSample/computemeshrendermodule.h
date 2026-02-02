@@ -117,6 +117,10 @@ private:
                          uint32_t width, uint32_t height);
     void CleanupWorldGenPipeline();
 
+    // Deferred shading pipeline (reads G-Buffer, outputs to color target)
+    void InitShadingPipeline();
+    void ExecuteShading(cauldron::CommandList* pCmdList, uint32_t width, uint32_t height);
+
     // CPU-side frustum calculation (ported from World node in world.hlsl)
     void ComputeChunkGrid(const cauldron::CameraComponent* cam,
                           int32_t& outOffsetX, int32_t& outOffsetY,
@@ -129,6 +133,12 @@ private:
     const cauldron::RasterView* m_pRenderTargetRasterView = nullptr;
     const cauldron::Texture*    m_pDepthTarget = nullptr;
     const cauldron::RasterView* m_pDepthRasterView = nullptr;
+
+    // G-Buffer targets for deferred rendering (world-gen mode)
+    const cauldron::Texture*    m_pGBufferNormalTarget = nullptr;
+    const cauldron::Texture*    m_pGBufferMotionTarget = nullptr;
+    const cauldron::RasterView* m_pGBufferNormalRasterView = nullptr;
+    const cauldron::RasterView* m_pGBufferMotionRasterView = nullptr;
 
     // ==========================================
     // Simple Mode Geometry Pipelines
@@ -166,6 +176,12 @@ private:
     cauldron::Buffer* m_pWorldGenMushroomArgs = nullptr;
     cauldron::Buffer* m_pWorldGenTerrainBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenTerrainArgs = nullptr;
+
+    // Deferred shading pipeline
+    const cauldron::Texture*  m_pShadingOutput = nullptr;
+    cauldron::RootSignature*  m_pShadingRootSignature = nullptr;
+    cauldron::ParameterSet*   m_pShadingParameterSet = nullptr;
+    cauldron::PipelineObject* m_pShadingPipeline = nullptr;
 
     // ==========================================
     // State

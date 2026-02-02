@@ -35,6 +35,8 @@
 #include "shadercompiler.h"
 #include "imgui.h"
 
+#include "shaders/shadingcommon.h"
+
 #include <cmath>
 #include <algorithm>
 
@@ -97,6 +99,11 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenTerrainBuffer)   delete m_pWorldGenTerrainBuffer;
     if (m_pWorldGenTerrainArgs)     delete m_pWorldGenTerrainArgs;
 
+    // Shading pipeline cleanup
+    if (m_pShadingPipeline)       delete m_pShadingPipeline;
+    if (m_pShadingParameterSet)   delete m_pShadingParameterSet;
+    if (m_pShadingRootSignature)  delete m_pShadingRootSignature;
+
     m_pWorldGenMushroomPSO = nullptr;
     m_pWorldGenTerrainPSO = nullptr;
     m_pWorldGenCommandSig = nullptr;
@@ -114,6 +121,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenMushroomArgs = nullptr;
     m_pWorldGenTerrainBuffer = nullptr;
     m_pWorldGenTerrainArgs = nullptr;
+
+    m_pShadingPipeline = nullptr;
+    m_pShadingParameterSet = nullptr;
+    m_pShadingRootSignature = nullptr;
 }
 
 void ComputeMeshRenderModule::Init(const json& initData)
@@ -188,6 +199,7 @@ void ComputeMeshRenderModule::Init(const json& initData)
     // World-gen EI pipeline (Phase I.B)
     // ==========================================
     InitWorldGenPipeline();
+    InitShadingPipeline();
 
     // UI
     UISection uiSection = {};
@@ -365,8 +377,11 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
         psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
 
-        psoDesc.NumRenderTargets = 1;
-        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        // G-Buffer output: 3 render targets (BaseColor, Normal, Motion)
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());  // BaseColor
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;              // Normal
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;                    // Motion
 
         psoDesc.SampleMask = UINT_MAX;
         psoDesc.SampleDesc.Count = 1;
@@ -567,6 +582,7 @@ void ComputeMeshRenderModule::Execute(double deltaTime, cauldron::CommandList* p
     {
         // World-gen mode: terrain-aware procedural generation
         ExecuteWorldGen(deltaTime, pCmdList, width, height);
+        ExecuteShading(pCmdList, width, height);
         return;
     }
 
@@ -745,9 +761,15 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
     {
         GPUScopedProfileCapture marker(pCmdList, L"EI Render");
 
-        // Transition render targets
+        // Transition render targets (G-Buffer: Color, Normal, Motion + Depth)
         std::vector<Barrier> rtBarriers;
         rtBarriers.push_back(Barrier::Transition(m_pRenderTarget->GetResource(),
+            ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource,
+            ResourceState::RenderTargetResource));
+        rtBarriers.push_back(Barrier::Transition(m_pGBufferNormalTarget->GetResource(),
+            ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource,
+            ResourceState::RenderTargetResource));
+        rtBarriers.push_back(Barrier::Transition(m_pGBufferMotionTarget->GetResource(),
             ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource,
             ResourceState::RenderTargetResource));
         rtBarriers.push_back(Barrier::Transition(m_pDepthTarget->GetResource(),
@@ -755,14 +777,22 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             ResourceState::DepthWrite));
         ResourceBarrier(pCmdList, static_cast<uint32_t>(rtBarriers.size()), rtBarriers.data());
 
-        // Clear
-        float clearColor[4] = {0.2f, 0.3f, 0.4f, 1.0f};
+        // Clear all G-Buffer targets
+        float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float clearNormal[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float clearMotion[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         ClearRenderTarget(pCmdList, &m_pRenderTargetRasterView->GetResourceView(), clearColor);
-        ClearDepthStencil(pCmdList, &m_pDepthRasterView->GetResourceView(), 1.0f);
+        ClearRenderTarget(pCmdList, &m_pGBufferNormalRasterView->GetResourceView(), clearNormal);
+        ClearRenderTarget(pCmdList, &m_pGBufferMotionRasterView->GetResourceView(), clearMotion);
+        ClearDepthStencil(pCmdList, &m_pDepthRasterView->GetResourceView(), 0.0f);
 
-        // Begin raster
-        const cauldron::RasterView* rasterViews[] = { m_pRenderTargetRasterView };
-        BeginRaster(pCmdList, 1, rasterViews, m_pDepthRasterView, nullptr);
+        // Begin raster with all 3 G-Buffer render targets
+        const cauldron::RasterView* rasterViews[] = {
+            m_pRenderTargetRasterView,      // SV_Target0: BaseColor
+            m_pGBufferNormalRasterView,     // SV_Target1: Normal
+            m_pGBufferMotionRasterView      // SV_Target2: Motion
+        };
+        BeginRaster(pCmdList, 3, rasterViews, m_pDepthRasterView, nullptr);
         SetViewportScissorRect(pCmdList, 0, 0, width, height, 0.f, 1.f);
 
         // Get ID3D12GraphicsCommandList6 for mesh shader commands
@@ -938,14 +968,26 @@ void ComputeMeshRenderModule::OnResize(const cauldron::ResolutionInfo& resInfo)
 
 void ComputeMeshRenderModule::InitRenderTargets()
 {
-    m_pRenderTarget = GetFramework()->GetColorTargetForCallback(GetName());
-    CauldronAssert(ASSERT_CRITICAL, m_pRenderTarget != nullptr, L"Could not get render target");
+    // For world-gen mode: m_pRenderTarget is used as GBufferColorTarget
+    // For simple mode: m_pRenderTarget is the final output (no deferred shading)
+    // Use GBufferColorTarget for world-gen G-Buffer rendering
+    m_pRenderTarget = GetFramework()->GetRenderTexture(L"GBufferColorTarget");
+    CauldronAssert(ASSERT_CRITICAL, m_pRenderTarget != nullptr, L"GBufferColorTarget not found");
 
     m_pDepthTarget = GetFramework()->GetRenderTexture(L"GBufferDepthTarget");
     CauldronAssert(ASSERT_CRITICAL, m_pDepthTarget != nullptr, L"GBufferDepthTarget not found");
 
+    // G-Buffer targets for deferred rendering (world-gen mode)
+    m_pGBufferNormalTarget = GetFramework()->GetRenderTexture(L"GBufferNormalTarget");
+    CauldronAssert(ASSERT_CRITICAL, m_pGBufferNormalTarget != nullptr, L"GBufferNormalTarget not found");
+
+    m_pGBufferMotionTarget = GetFramework()->GetRenderTexture(L"GBufferMotionVectorTarget");
+    CauldronAssert(ASSERT_CRITICAL, m_pGBufferMotionTarget != nullptr, L"GBufferMotionVectorTarget not found");
+
     m_pRenderTargetRasterView = GetRasterViewAllocator()->RequestRasterView(m_pRenderTarget, ViewDimension::Texture2D);
     m_pDepthRasterView = GetRasterViewAllocator()->RequestRasterView(m_pDepthTarget, ViewDimension::Texture2D);
+    m_pGBufferNormalRasterView = GetRasterViewAllocator()->RequestRasterView(m_pGBufferNormalTarget, ViewDimension::Texture2D);
+    m_pGBufferMotionRasterView = GetRasterViewAllocator()->RequestRasterView(m_pGBufferMotionTarget, ViewDimension::Texture2D);
 }
 
 void ComputeMeshRenderModule::InitGeometryBuffers(
@@ -1089,4 +1131,87 @@ void ComputeMeshRenderModule::InitGeometryMeshPipeline(
     CauldronThrowOnFail(hr);
 
     d3dDevice->Release();
+}
+
+// ==========================================
+// Deferred Shading Pipeline
+// ==========================================
+
+void ComputeMeshRenderModule::InitShadingPipeline()
+{
+    // Get the shading output target (this is the color target for the callback)
+    m_pShadingOutput = GetFramework()->GetColorTargetForCallback(GetName());
+    CauldronAssert(ASSERT_CRITICAL, m_pShadingOutput != nullptr, L"Couldn't find shading output target");
+
+    // Root signature:
+    // b0: UpscalerInformation (from fullscreen.hlsl)
+    // b1: ShadingCBData
+    // t0: GBufferColorTarget (BaseColor)
+    // t1: GBufferNormalTarget (Normal)
+    // u0: RenderTarget (output)
+    RootSignatureDesc shadingRootSigDesc;
+    shadingRootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0: UpscalerInfo
+    shadingRootSigDesc.AddConstantBufferView(1, ShaderBindStage::Compute, 1);  // b1: ShadingCBData
+    shadingRootSigDesc.AddTextureSRVSet(0, ShaderBindStage::Compute, 1);       // t0: BaseColor
+    shadingRootSigDesc.AddTextureSRVSet(1, ShaderBindStage::Compute, 1);       // t1: Normal
+    shadingRootSigDesc.AddTextureUAVSet(0, ShaderBindStage::Compute, 1);       // u0: RenderTarget
+
+    m_pShadingRootSignature = RootSignature::CreateRootSignature(L"ComputeMesh_ShadingRootSignature", shadingRootSigDesc);
+
+    PipelineDesc shadingPsoDesc;
+    shadingPsoDesc.SetRootSignature(m_pShadingRootSignature);
+    shadingPsoDesc.AddShaderDesc(ShaderBuildDesc::Compute(L"shading.hlsl", L"MainCS", ShaderModel::SM6_0));
+
+    m_pShadingPipeline = PipelineObject::CreatePipelineObject(L"ComputeMesh_ShadingPipeline", shadingPsoDesc);
+
+    m_pShadingParameterSet = ParameterSet::CreateParameterSet(m_pShadingRootSignature);
+
+    m_pShadingParameterSet->SetRootConstantBufferResource(GetDynamicBufferPool()->GetResource(), sizeof(UpscalerInformation), 0);
+    m_pShadingParameterSet->SetRootConstantBufferResource(GetDynamicBufferPool()->GetResource(), sizeof(ShadingCBData), 1);
+    m_pShadingParameterSet->SetTextureSRV(m_pRenderTarget, ViewDimension::Texture2D, 0);          // BaseColor = GBufferColor
+    m_pShadingParameterSet->SetTextureSRV(m_pGBufferNormalTarget, ViewDimension::Texture2D, 1);  // Normal
+    m_pShadingParameterSet->SetTextureUAV(m_pShadingOutput, ViewDimension::Texture2D, 0);        // Output
+}
+
+void ComputeMeshRenderModule::ExecuteShading(cauldron::CommandList* pCmdList, uint32_t width, uint32_t height)
+{
+    GPUScopedProfileCapture shadingMarker(pCmdList, L"Shading");
+
+    const auto* currentCamera = GetScene()->GetCurrentCamera();
+
+    // G-Buffer is already in SRV state after ExecuteWorldGen
+    // Only need to transition shading output to UAV state
+    Barrier barrier = Barrier::Transition(
+        m_pShadingOutput->GetResource(),
+        ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource,
+        ResourceState::UnorderedAccess);
+    ResourceBarrier(pCmdList, 1, &barrier);
+
+    // Update upscaler info
+    BufferAddressInfo upscaleInfo =
+        GetDynamicBufferPool()->AllocConstantBuffer(sizeof(UpscalerInformation), &GetScene()->GetSceneInfo().UpscalerInfo.FullScreenScaleRatio);
+    m_pShadingParameterSet->UpdateRootConstantBuffer(&upscaleInfo, 0);
+
+    // Update shading CB data
+    ShadingCBData shadingData = {};
+    shadingData.InverseViewProjection = InverseMatrix(currentCamera->GetProjectionJittered() * currentCamera->GetView());
+    shadingData.CameraPosition = currentCamera->GetCameraTranslation();
+
+    BufferAddressInfo shadingInfo = GetDynamicBufferPool()->AllocConstantBuffer(sizeof(ShadingCBData), &shadingData);
+    m_pShadingParameterSet->UpdateRootConstantBuffer(&shadingInfo, 1);
+
+    // Bind parameters and dispatch
+    m_pShadingParameterSet->Bind(pCmdList, m_pShadingPipeline);
+    SetPipelineState(pCmdList, m_pShadingPipeline);
+
+    const uint32_t dispatchX = (width + s_shadingThreadGroupSizeX - 1) / s_shadingThreadGroupSizeX;
+    const uint32_t dispatchY = (height + s_shadingThreadGroupSizeY - 1) / s_shadingThreadGroupSizeY;
+    Dispatch(pCmdList, dispatchX, dispatchY, 1);
+
+    // Transition shading output back to SRV state
+    Barrier outputBarrier = Barrier::Transition(
+        m_pShadingOutput->GetResource(),
+        ResourceState::UnorderedAccess,
+        ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource);
+    ResourceBarrier(pCmdList, 1, &outputBarrier);
 }

@@ -15,35 +15,50 @@ CPU DispatchGraph → World → ChunkGrid → Tile[biome] → Mesh Nodes
 `computemeshrendermodule.cpp/h` - 使用 Compute Shader + ExecuteIndirect 替代 Work Graphs
 ```
 Pass 0: ClearCountersCS
-Pass 1: GenerateInstancesCS (所有几何类型)
-Pass 1a: FinalizeDetailedTileArgsCS (草地中间步骤)
-Pass 1b: GenerateDenseGrassCS (ExecuteIndirect)
+Pass 1: GenerateInstancesCS (Mushroom + Terrain)
 Pass 2: FinalizeArgsCS
-Pass 3: ExecuteIndirect → Mesh Shaders (per geometry type)
+Pass 3: ExecuteIndirect → Mesh Shaders (Terrain first, then Mushroom)
+Pass 4: Shading (deferred lighting + skybox)
 ```
 
-**实现状态**: 见 `docs/ei-pipeline-plan.md` 和 `docs/ei-pipeline-dag.md`
-- Phase 1: Mushroom
-- Phase 2-3: Flowers, Bees, Butterflies (Standard MS)
-- Phase 4: Grass (Separate CS Pass for dense grass)
-- Phase 5: Trees (Amplification Shader + MS), Rocks
-- Phase 6: Terrain Chunks
+## Implementation Status
 
-**关键文件**:
-- `shaders/computemeshcommon.h`: EICBData, counter indices, instance structs
-- `shaders/ei_*.hlsl`: Compute shaders (clear, generate, finalize)
-- `shaders/*_worldgen_ms.hlsl`: World-gen mesh shaders
+| Phase | Description | Status |
+|-------|-------------|--------|
+| Phase 1 | Mushroom | ✅ COMPLETED |
+| Phase 6 | Terrain | ✅ COMPLETED |
+| Phase 2 | Flowers | Planned |
+| Phase 3 | Bees & Butterflies | Planned |
+| Phase 4 | Grass | Planned |
+| Phase 5 | Trees & Rocks | Planned |
 
-## Key Technical Details
-- **共享结构体**: `workgraphcommon.h` / `computemeshcommon.h` (C++/HLSL 预处理器宏)
+**详细计划**: `docs/ei-pipeline-plan.md`
+
+## Key Files
+
+**Compute Shaders:**
+- `shaders/ei_clear_counters_cs.hlsl` - 清除计数器
+- `shaders/ei_generate_instances_cs.hlsl` - 生成实例
+- `shaders/ei_finalize_args_cs.hlsl` - 生成 indirect args
+
+**Mesh Shaders:**
+- `shaders/mushroom_worldgen_ms.hlsl` - 蘑菇 (from mushroommeshshader.hlsl)
+- `shaders/terrain_worldgen_ms.hlsl` - 地形 (from terrainrenderer.hlsl)
+
+**Shared Headers:**
+- `shaders/computemeshcommon.h` - EICBData, counter indices, instance structs
+- `shaders/ei_common.hlsl` - HLSL shared functions
 
 ## Common Tasks
 
-### 修改 Execute Indirect Pipeline
-1. 编辑 `shaders/ei_generate_instances_cs.hlsl` 添加几何生成逻辑
-2. 创建对应的 `*_worldgen_ms.hlsl` mesh shader
-3. 在 `computemeshrendermodule.cpp` 添加 buffer、PSO、ExecuteIndirect 调用
+### 添加新几何类型
+1. `computemeshcommon.h`: 添加 counter index, instance struct
+2. `ei_generate_instances_cs.hlsl`: 添加生成逻辑
+3. `ei_finalize_args_cs.hlsl`: 添加 indirect args 生成
+4. `*_worldgen_ms.hlsl`: 移植原始 mesh shader
+5. `computemeshrendermodule.cpp`: 添加 buffer, PSO, ExecuteIndirect
 
 ## Important Notes
-- 目標是確保渲染結果與原始毫無二致
-- 編譯、執行並驗證請交由使用者來執行並回報結果。
+- **目標**: 確保渲染結果與原始 Work Graph 版本完全一致
+- **編譯/執行**: 交由使用者執行並回報結果
+- **G-Buffer**: 使用 deferred rendering (Color, Normal, Motion → Shading pass)

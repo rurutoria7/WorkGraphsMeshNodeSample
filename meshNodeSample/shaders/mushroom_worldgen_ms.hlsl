@@ -354,11 +354,13 @@ DeferredPixelShaderOutput MushroomWorldGenPS(MushroomVertex input)
     DeferredPixelShaderOutput output;
 
     // Compute normal from object space position derivatives
-    float3 normal = normalize(cross(ddx(input.objectSpacePosition), ddy(input.objectSpacePosition)));
+    // Note: order is ddy, ddx (same as insectpixelshader.hlsl)
+    output.normal.xyz = normalize(cross(ddy(input.objectSpacePosition), ddx(input.objectSpacePosition)));
+    output.normal.w   = 1.0;
 
-    output.normal = float4(normal, 1);
-    output.motion = input.clipSpaceMotion;
-    output.baseColor = float4(input.color, 1);
+    output.motion        = input.clipSpaceMotion;
+    output.baseColor.rgb = input.color;
+    output.baseColor.a   = 1.0;
 
     return output;
 }
