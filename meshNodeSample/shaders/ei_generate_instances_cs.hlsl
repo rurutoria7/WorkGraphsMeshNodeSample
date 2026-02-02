@@ -45,10 +45,16 @@ void GenerateInstancesCS(
         return;
 
     // ==========================================
-    // Terrain Chunk Generation (BEFORE tile-level cull!)
-    // Only thread (0,0) of tile (0,0) within each chunk generates terrain
+    // Terrain Tile Generation (BEFORE tile-level cull!)
+    // Only thread (0,0) of tile (0,0) within each chunk generates terrain tiles.
     // This matches the original ChunkGrid behavior where terrain is generated
     // per-chunk, independent of individual tile visibility.
+    //
+    // LOD determines how many tiles are generated per chunk:
+    //   LOD 0: 8×8 = 64 tiles (highest detail)
+    //   LOD 1: 4×4 = 16 tiles
+    //   LOD 2: 2×2 = 4 tiles
+    //   LOD 3: 1×1 = 1 tile (lowest detail)
     // ==========================================
 
     int2 localTileInChunk = tileGridPos - chunkGridPos * (int)tilesPerChunk;
@@ -64,18 +70,70 @@ void GenerateInstancesCS(
         // LOD = clamp(distance / (3 * chunkSize), 0, 3)
         int lod = clamp((int)(chunkDist / (3.0 * chunkSize)), 0, 3);
 
-        // AtomicAdd to get write index
-        uint idx;
-        g_Counters.InterlockedAdd(COUNTER_TERRAIN * 4, 1, idx);
+        // Compute dispatch size based on LOD: 8, 4, 2, or 1
+        uint dispatchSize = 8u >> (uint)lod;
 
-        if (idx < MAX_WORLDGEN_TERRAIN_INSTANCES)
+        // Compute LOD transition flags by checking neighbor chunks
+        // Flag is set if neighbor has HIGHER LOD (lower detail)
+        uint lodTransitionFlags = 0;
+
+        // Check neighbor chunks' LOD
+        // -X direction
         {
-            TerrainChunkInstanceData inst;
-            inst.ChunkGridPositionX = chunkGridPos.x;
-            inst.ChunkGridPositionY = chunkGridPos.y;
-            inst.LevelOfDetail = lod;
-            inst.LODTransitionFlags = 0;  // Simplified: no LOD transition handling for now
-            g_TerrainInstances[idx] = inst;
+            float2 neighborCenter = (float2(chunkGridPos + int2(-1, 0)) + 0.5) * chunkSize;
+            float3 neighborTerrainCenter = GetTerrainPosition(neighborCenter);
+            float neighborDist = distance(GetCameraPosition(), neighborTerrainCenter);
+            int neighborLod = clamp((int)(neighborDist / (3.0 * chunkSize)), 0, 3);
+            if (neighborLod > lod) lodTransitionFlags |= 0x1;  // x bit
+        }
+        // -Y direction
+        {
+            float2 neighborCenter = (float2(chunkGridPos + int2(0, -1)) + 0.5) * chunkSize;
+            float3 neighborTerrainCenter = GetTerrainPosition(neighborCenter);
+            float neighborDist = distance(GetCameraPosition(), neighborTerrainCenter);
+            int neighborLod = clamp((int)(neighborDist / (3.0 * chunkSize)), 0, 3);
+            if (neighborLod > lod) lodTransitionFlags |= 0x2;  // y bit
+        }
+        // +X direction
+        {
+            float2 neighborCenter = (float2(chunkGridPos + int2(1, 0)) + 0.5) * chunkSize;
+            float3 neighborTerrainCenter = GetTerrainPosition(neighborCenter);
+            float neighborDist = distance(GetCameraPosition(), neighborTerrainCenter);
+            int neighborLod = clamp((int)(neighborDist / (3.0 * chunkSize)), 0, 3);
+            if (neighborLod > lod) lodTransitionFlags |= 0x4;  // z bit
+        }
+        // +Y direction
+        {
+            float2 neighborCenter = (float2(chunkGridPos + int2(0, 1)) + 0.5) * chunkSize;
+            float3 neighborTerrainCenter = GetTerrainPosition(neighborCenter);
+            float neighborDist = distance(GetCameraPosition(), neighborTerrainCenter);
+            int neighborLod = clamp((int)(neighborDist / (3.0 * chunkSize)), 0, 3);
+            if (neighborLod > lod) lodTransitionFlags |= 0x8;  // w bit
+        }
+
+        // Generate tiles for this chunk
+        for (uint ty = 0; ty < dispatchSize; ++ty)
+        {
+            for (uint tx = 0; tx < dispatchSize; ++tx)
+            {
+                // AtomicAdd to get write index
+                uint idx;
+                g_Counters.InterlockedAdd(COUNTER_TERRAIN_TILE * 4, 1, idx);
+
+                if (idx < MAX_WORLDGEN_TERRAIN_TILES)
+                {
+                    TerrainTileInstanceData inst;
+                    inst.ChunkGridPositionX = chunkGridPos.x;
+                    inst.ChunkGridPositionY = chunkGridPos.y;
+                    inst.TileIndexX = (int)tx;
+                    inst.TileIndexY = (int)ty;
+                    inst.LevelOfDetail = lod;
+                    inst.LODTransitionFlags = lodTransitionFlags;
+                    inst.Padding[0] = 0;
+                    inst.Padding[1] = 0;
+                    g_TerrainInstances[idx] = inst;
+                }
+            }
         }
     }
 

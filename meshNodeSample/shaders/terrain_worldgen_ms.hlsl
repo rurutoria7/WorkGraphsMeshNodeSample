@@ -1,9 +1,15 @@
-// Terrain Mesh Shader - World-Gen Version (Phase 6)
+// Terrain Mesh Shader - World-Gen Version (Phase 6 - LOD-aware Tile-Based)
 // Uses EI pipeline constant buffer and reads instances from StructuredBuffer.
 // Ported from terrainrenderer.hlsl for Execute Indirect pipeline.
 //
-// Each thread group renders one terrain chunk.
-// The mesh is an 8x8 grid of cells (9x9 vertices, 128 triangles).
+// Each thread group renders one terrain TILE (not chunk).
+// The tile count per chunk depends on LOD:
+//   LOD 0: 8x8 = 64 tiles per chunk (highest detail)
+//   LOD 1: 4x4 = 16 tiles per chunk
+//   LOD 2: 2x2 = 4 tiles per chunk
+//   LOD 3: 1x1 = 1 tile per chunk (lowest detail)
+//
+// Each tile renders an 8x8 grid of cells (9x9 vertices, 128 triangles).
 
 #define PI 3.14159265359
 
@@ -39,15 +45,18 @@ cbuffer EICBData : register(b0)
 // Instance Data
 // ==========================================
 
-struct TerrainChunkInstanceData
+struct TerrainTileInstanceData
 {
     int  ChunkGridPositionX;
     int  ChunkGridPositionY;
+    int  TileIndexX;          // 0 ~ (dispatchSize-1), position within chunk
+    int  TileIndexY;
     int  LevelOfDetail;
-    uint LODTransitionFlags;  // packed bool4
+    uint LODTransitionFlags;  // packed bool4: x=(-1,0), y=(0,-1), z=(1,0), w=(0,1)
+    uint Padding[2];          // Align to 32 bytes
 };
 
-StructuredBuffer<TerrainChunkInstanceData> g_TerrainInstances : register(t0);
+StructuredBuffer<TerrainTileInstanceData> g_TerrainInstances : register(t0);
 
 // ==========================================
 // Mesh Shader Constants
@@ -61,6 +70,9 @@ static const int kNumPrimitives     = kPrimitivesPerAxis * kPrimitivesPerAxis * 
 
 // World grid constants (must match common.hlsl / ei_common.hlsl)
 static const float chunkSize = 256.0;  // tilesPerChunk * tileSize = 8 * 32
+
+// Base thread groups per chunk axis at LOD 0
+static const int kBaseThreadGroupsPerChunkAxis = 8;
 
 // Thread group size
 static const uint kGroupSize = 128;
@@ -175,42 +187,78 @@ void TerrainWorldGenMS(
     out indices uint3 tris[kNumPrimitives],
     out vertices TerrainVertexOutput verts[kNumVertices])
 {
-    // Each group = one terrain chunk instance
-    TerrainChunkInstanceData instance = g_TerrainInstances[gid];
+    // Each group = one terrain tile instance
+    TerrainTileInstanceData instance = g_TerrainInstances[gid];
 
     const int2 chunkGridPosition = int2(instance.ChunkGridPositionX, instance.ChunkGridPositionY);
+    const int2 tileIndex         = int2(instance.TileIndexX, instance.TileIndexY);
     const int  levelOfDetail     = instance.LevelOfDetail;
 
-    // Unpack LOD transition flags (simplified: we ignore them for now)
-    // bool4 lodTransition = bool4(
-    //     (instance.LODTransitionFlags & 0x1) != 0,
-    //     (instance.LODTransitionFlags & 0x2) != 0,
-    //     (instance.LODTransitionFlags & 0x4) != 0,
-    //     (instance.LODTransitionFlags & 0x8) != 0);
+    // Unpack LOD transition flags
+    // Each flag indicates if the neighbor chunk has HIGHER LOD (lower detail)
+    bool4 lodTransition = bool4(
+        (instance.LODTransitionFlags & 0x1) != 0,  // -X neighbor
+        (instance.LODTransitionFlags & 0x2) != 0,  // -Y neighbor
+        (instance.LODTransitionFlags & 0x4) != 0,  // +X neighbor
+        (instance.LODTransitionFlags & 0x8) != 0); // +Y neighbor
 
-    // number of thread groups per chunk axis for LOD 0 is 8
-    // For simplicity, we render the entire chunk in one thread group (like LOD 3)
-    const int baseThreadGroupsPerChunkAxis = 8;
-    const int threadGroupIdScale = baseThreadGroupsPerChunkAxis;  // Simplified: one group = whole chunk
+    // Compute thread groups per chunk axis: 8, 4, 2, or 1
+    const int threadGroupsPerChunkAxis = kBaseThreadGroupsPerChunkAxis >> levelOfDetail;
+    // Scale factor for vertex indices: 1, 2, 4, or 8
+    const int threadGroupIdScale = kBaseThreadGroupsPerChunkAxis / threadGroupsPerChunkAxis;
 
-    const float scale = chunkSize / float(kPrimitivesPerAxis);
+    // Scale for individual vertices within the mesh
+    // At LOD 0: 256 / (8 * 8) = 4 units per vertex
+    // At LOD 3: 256 / (8 * 1) = 32 units per vertex (but scaled by threadGroupIdScale in localVertexIndex)
+    const float scale = chunkSize / float(kPrimitivesPerAxis * kBaseThreadGroupsPerChunkAxis);
 
     SetMeshOutputCounts(kNumVertices, kNumPrimitives);
+
+    // Compute tile position in global grid (equivalent to gid.xy * threadGroupIdScale in original)
+    // tile = chunkGridPosition * baseThreadGroupsPerChunkAxis + tileIndex * threadGroupIdScale
+    const int2 tile = chunkGridPosition * kBaseThreadGroupsPerChunkAxis + tileIndex * threadGroupIdScale;
+
+    // Determine local LOD transition flags for THIS tile
+    // Only tiles at chunk edges need LOD transition
+    const bool4 localLevelOfDetailTransition =
+        bool4(lodTransition.x && (tileIndex.x == 0),
+              lodTransition.y && (tileIndex.y == 0),
+              lodTransition.z && (tileIndex.x == (threadGroupsPerChunkAxis - 1)),
+              lodTransition.w && (tileIndex.y == (threadGroupsPerChunkAxis - 1)));
 
     // Generate vertices
     if (gtid < kNumVertices)
     {
+        TerrainVertexOutput vertex;
+
         int2 localVertexIndex = int2(gtid % kVerticesPerAxis, gtid / kVerticesPerAxis);
 
-        // No LOD transition vertex collapsing (simplified implementation)
+        // Collapse vertices along LOD borders to prevent T-junctions
+        // When neighbor chunk has lower detail, we need to collapse odd vertices
+        // to match the coarser mesh on the boundary
+        if (localLevelOfDetailTransition.x && (localVertexIndex.x == 0) && ((localVertexIndex.y % 2) == 1)) {
+            localVertexIndex.y = int(localVertexIndex.y / 2) * 2;
+        }
+        if (localLevelOfDetailTransition.y && (localVertexIndex.y == 0) && ((localVertexIndex.x % 2) == 1)) {
+            localVertexIndex.x = int(localVertexIndex.x / 2) * 2;
+        }
+        if (localLevelOfDetailTransition.z && (localVertexIndex.x == kPrimitivesPerAxis) && ((localVertexIndex.y % 2) == 1)) {
+            localVertexIndex.y = int(localVertexIndex.y / 2) * 2;
+        }
+        if (localLevelOfDetailTransition.w && (localVertexIndex.y == kPrimitivesPerAxis) && ((localVertexIndex.x % 2) == 1)) {
+            localVertexIndex.x = int(localVertexIndex.x / 2) * 2;
+        }
 
-        const int2 globalVertexIndex = chunkGridPosition * kPrimitivesPerAxis + localVertexIndex;
+        // Scale local vertex index by LOD scale factor
+        localVertexIndex *= threadGroupIdScale;
+
+        // Compute global vertex index
+        const int2 globalVertexIndex = tile * kPrimitivesPerAxis + localVertexIndex;
         const float2 globalVertexPosition = float2(globalVertexIndex) * scale;
 
         const float3 worldSpacePosition =
             float3(globalVertexPosition.x, GetTerrainHeight(globalVertexPosition), globalVertexPosition.y);
 
-        TerrainVertexOutput vertex;
         vertex.normal = GetTerrainNormal(worldSpacePosition.xz);
         vertex.worldSpacePosition = worldSpacePosition;
         ComputeClipSpacePositionAndMotionLocal(vertex, worldSpacePosition);

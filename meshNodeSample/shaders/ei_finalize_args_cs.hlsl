@@ -17,11 +17,11 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     g_MushroomIndirectArgs[0].ThreadGroupCountY = 1;
     g_MushroomIndirectArgs[0].ThreadGroupCountZ = 1;
 
-    // Read terrain count, clamped to max
-    uint terrainCount = min(g_Counters.Load(COUNTER_TERRAIN * 4), MAX_WORLDGEN_TERRAIN_INSTANCES);
+    // Read terrain tile count, clamped to max
+    uint terrainTileCount = min(g_Counters.Load(COUNTER_TERRAIN_TILE * 4), MAX_WORLDGEN_TERRAIN_TILES);
 
-    // Write DispatchMesh args: one thread group per terrain chunk instance
-    g_TerrainIndirectArgs[0].ThreadGroupCountX = terrainCount;
+    // Write DispatchMesh args: one thread group per terrain tile instance
+    g_TerrainIndirectArgs[0].ThreadGroupCountX = terrainTileCount;
     g_TerrainIndirectArgs[0].ThreadGroupCountY = 1;
     g_TerrainIndirectArgs[0].ThreadGroupCountZ = 1;
 }

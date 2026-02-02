@@ -26,7 +26,8 @@ Pass 4: Shading (deferred lighting + skybox)
 | Phase | Description | Status |
 |-------|-------------|--------|
 | Phase 1 | Mushroom | ✅ COMPLETED |
-| Phase 6 | Terrain | ✅ COMPLETED |
+| Phase 6 | Terrain (基礎版本) | ✅ COMPLETED |
+| Phase 6.1 | Terrain LOD 動態 Thread Group | ✅ COMPLETED (2026-02-03) |
 | Phase 2 | Flowers | Planned |
 | Phase 3 | Bees & Butterflies | Planned |
 | Phase 4 | Grass | Planned |
@@ -47,6 +48,9 @@ Pass 4: Shading (deferred lighting + skybox)
 
 **Shared Headers:**
 - `shaders/computemeshcommon.h` - EICBData, counter indices, instance structs
+  - `TerrainTileInstanceData` - Tile-based terrain (含 LOD + TileIndex)
+  - `COUNTER_TERRAIN_TILE` - Tile counter (index 5)
+  - `MAX_WORLDGEN_TERRAIN_TILES = 16384` - 最大 tile 數量
 - `shaders/ei_common.hlsl` - HLSL shared functions
 
 ## Common Tasks

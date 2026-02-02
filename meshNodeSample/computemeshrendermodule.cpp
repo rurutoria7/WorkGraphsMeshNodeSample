@@ -257,12 +257,14 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenMushroomArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
     }
 
-    // Terrain instance buffer (RWStructuredBuffer<TerrainChunkInstanceData>)
+    // Terrain tile instance buffer (RWStructuredBuffer<TerrainTileInstanceData>)
+    // Size increased to support LOD-based tile generation:
+    // LOD 0 = 64 tiles/chunk, worst case ~256 chunks = 16384 tiles
     {
         BufferDesc bufDesc = BufferDesc::Data(
             L"WorldGenTerrainBuffer",
-            sizeof(TerrainChunkInstanceData) * MAX_WORLDGEN_TERRAIN_INSTANCES,
-            sizeof(TerrainChunkInstanceData),
+            sizeof(TerrainTileInstanceData) * MAX_WORLDGEN_TERRAIN_TILES,
+            sizeof(TerrainTileInstanceData),
             0,
             ResourceFlags::AllowUnorderedAccess);
         m_pWorldGenTerrainBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);

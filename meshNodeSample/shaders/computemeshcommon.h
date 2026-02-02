@@ -40,19 +40,20 @@
 // ==========================================
 
 // Counter indices in the counter buffer (byte offsets = index * 4)
-#define COUNTER_MUSHROOM   0
-#define COUNTER_FLOWER     1
-#define COUNTER_BEE        2
-#define COUNTER_BUTTERFLY  3
-#define COUNTER_TERRAIN    4
-#define COUNTER_COUNT      5
+#define COUNTER_MUSHROOM      0
+#define COUNTER_FLOWER        1
+#define COUNTER_BEE           2
+#define COUNTER_BUTTERFLY     3
+#define COUNTER_TERRAIN       4  // Legacy: chunk-based (unused with tile-based)
+#define COUNTER_TERRAIN_TILE  5  // Tile-based terrain instances
+#define COUNTER_COUNT         6
 
 // Maximum world-gen instances per geometry type
 #define MAX_WORLDGEN_MUSHROOM_INSTANCES  8192
 #define MAX_WORLDGEN_FLOWER_INSTANCES    16384
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
-#define MAX_WORLDGEN_TERRAIN_INSTANCES   256
+#define MAX_WORLDGEN_TERRAIN_TILES       16384  // Tile-based: up to 64 tiles per chunk
 
 // ==========================================
 // Structures
@@ -108,12 +109,20 @@ struct BeeInstanceData {
     Vec4 Position;      // xyz = world position, w = reserved
 };
 
-// Per-instance data for Terrain Chunk (Phase 6)
-struct TerrainChunkInstanceData {
+// Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
+// Each tile = one mesh shader thread group
+// LOD 0: 64 tiles per chunk (8x8)
+// LOD 1: 16 tiles per chunk (4x4)
+// LOD 2: 4 tiles per chunk (2x2)
+// LOD 3: 1 tile per chunk (1x1)
+struct TerrainTileInstanceData {
     int32_t  ChunkGridPositionX;
     int32_t  ChunkGridPositionY;
+    int32_t  TileIndexX;          // 0 ~ (dispatchSize-1), position within chunk
+    int32_t  TileIndexY;
     int32_t  LevelOfDetail;
     uint32_t LODTransitionFlags;  // packed bool4: x=(-1,0), y=(0,-1), z=(1,0), w=(0,1)
+    uint32_t Padding[2];          // Align to 32 bytes for GPU efficiency
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS structure (must match D3D12 definition)
@@ -166,13 +175,17 @@ struct BeeInstanceData
     float4 Position;    // xyz = world position, w = reserved
 };
 
-// Per-instance data for Terrain Chunk (Phase 6)
-struct TerrainChunkInstanceData
+// Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
+// Each tile = one mesh shader thread group
+struct TerrainTileInstanceData
 {
     int  ChunkGridPositionX;
     int  ChunkGridPositionY;
+    int  TileIndexX;          // 0 ~ (dispatchSize-1), position within chunk
+    int  TileIndexY;
     int  LevelOfDetail;
     uint LODTransitionFlags;  // packed bool4: x=(-1,0), y=(0,-1), z=(1,0), w=(0,1)
+    uint Padding[2];          // Align to 32 bytes
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS
