@@ -5,11 +5,24 @@ Replace the simple MVP instance generation (grid placement) with a full procedur
 
 ---
 
+## Implementation Status
+
+| Phase | Description | Status | Notes |
+|-------|-------------|--------|-------|
+| Phase 1 | Mushroom Pipeline | **COMPLETED** | Full pipeline working |
+| Phase 2 | Flowers (2 LOD) | Planned | High feasibility |
+| Phase 3 | Bees & Butterflies | Planned | High feasibility |
+| Phase 4 | Grass (Dense + Sparse) | Planned | **Option B: Separate CS Pass** |
+| Phase 5 | Trees & Rocks (Spline) | Planned | **Amplification Shader approach** |
+| Phase 6 | Terrain Chunks | Planned | Per-chunk generation |
+
+---
+
 ## Architecture Overview
 
 ### Original Work Graph Pipeline (for reference)
 ```
-CPU DispatchGraph -> World -> ChunkGrid -> Tile[biome] -> Mesh Nodes
+CPU DispatchGraph → World → ChunkGrid → Tile[biome] → Mesh Nodes
                     (thread)  (broadcast)  (broadcast)   (mesh)
 ```
 
@@ -18,22 +31,26 @@ CPU DispatchGraph -> World -> ChunkGrid -> Tile[biome] -> Mesh Nodes
 CPU Dispatch           Compute Shaders              Mesh Shaders
 -----------     ---------------------------    --------------------
                 Pass 0: Clear Counters CS
-                         | UAV Barrier
-Frustum calc -> Pass 1: Generate Instances CS
+                         ↓ UAV Barrier
+Frustum calc → Pass 1: Generate Instances CS
   on CPU         (one group per tile,
                   8x8 threads per group =
                   one per detailed tile)
-                         | UAV Barrier
+                         ↓ UAV Barrier
+                Pass 1b: Generate Dense Grass CS  ← NEW (Option B)
+                  (ExecuteIndirect, 16x16 threads
+                   per detailed tile)
+                         ↓ UAV Barrier
                 Pass 2: Finalize Args CS
-                  (read counters -> write
+                  (read counters → write
                    DispatchMesh args)
-                         | UAV Barrier
-                         | Transition: UAV -> IndirectArgument
+                         ↓ UAV Barrier
+                         ↓ Transition: UAV → IndirectArgument
                                             Pass 3: Render
                                               BeginRaster
-                                              SetPSO(mushroom)
+                                              SetPSO(terrain)
                                               ExecuteIndirect
-                                              SetPSO(flower)
+                                              SetPSO(tree) ← AS+MS
                                               ExecuteIndirect
                                               ... per geometry type
                                               EndRaster
@@ -45,365 +62,856 @@ Frustum calc -> Pass 1: Generate Instances CS
 3. **Reuse original terrain logic** - include `heightmap.hlsl` and `utils.hlsl` directly. Port biome/tree functions from `common.hlsl`/`biomes.hlsl`.
 4. **Use `WorkGraphCBData` layout** - extend with chunk grid offset/size fields. Keeps compatibility with existing shader utility functions.
 5. **One PSO per geometry type** - ExecuteIndirect can't switch PSOs, so each geometry needs a separate call within the same BeginRaster/EndRaster block.
-
-### Buffer Layout
-```
-CounterBuffer (RWByteAddressBuffer):
-  [0]  Mushroom instance count
-  [4]  Flower instance count
-  [8]  Bee instance count
-  [12] Butterfly instance count
-  [16] TerrainChunk count
-  ... (4 bytes per counter)
-
-Per-geometry Instance Buffers (RWStructuredBuffer / StructuredBuffer):
-  MushroomInstanceBuffer[MAX_MUSHROOM_INSTANCES]  -> float3 position
-  FlowerInstanceBuffer[MAX_FLOWER_INSTANCES]      -> float2 position (XZ)
-  ...
-
-Per-geometry IndirectArgs Buffers:
-  MushroomIndirectArgs  -> {ThreadGroupCountX, Y, Z}
-  FlowerIndirectArgs    -> {ThreadGroupCountX, Y, Z}
-  ...
-```
-
-### Barrier Sequence per Frame
-```
-1. Clear Counters CS dispatch
-2. UAV Barriers: CounterBuffer, all InstanceBuffers, all IndirectArgsBuffers
-3. Generate Instances CS dispatch (CPU-computed grid size)
-4. UAV Barriers: CounterBuffer, all InstanceBuffers
-5. Finalize Args CS dispatch (1,1,1)
-6. UAV Barrier: all IndirectArgsBuffers
-7. Transitions:
-   - IndirectArgsBuffers: UAV -> IndirectArgument
-   - RenderTargets: SRV -> RTV
-   - DepthTarget: SRV -> DSV
-8. BeginRaster + Clear
-9. For each geometry type: SetPSO -> ExecuteIndirect
-10. EndRaster
-11. Reverse transitions
-```
+6. **Separate Dense Grass Pass (Option B)** - Avoids 256 nested iterations per thread in main CS.
+7. **Amplification Shader for Spline Trees** - Generates spline control points per-tree, dispatches appropriate MS thread groups.
 
 ---
 
-## Phase 1: Mushroom Pipeline (todo I.B)
+## Phase 1: Mushroom Pipeline ✅ COMPLETED
 
-### Step 1: Update `computemeshcommon.h`
-**File:** `meshNodeSample/shaders/computemeshcommon.h`
+### Completed Files
+| File | Status | Description |
+|------|--------|-------------|
+| `shaders/computemeshcommon.h` | ✅ | EICBData, counter indices, instance structs |
+| `shaders/ei_common.hlsl` | ✅ | Shared HLSL header with terrain/biome functions |
+| `shaders/ei_clear_counters_cs.hlsl` | ✅ | Clear all counters + indirect args |
+| `shaders/ei_generate_instances_cs.hlsl` | ✅ | Mushroom generation (woodland biome) |
+| `shaders/ei_finalize_args_cs.hlsl` | ✅ | Counter → DispatchMesh indirect args |
+| `shaders/mushroom_worldgen_ms.hlsl` | ✅ | World-gen mushroom mesh shader |
+| `computemeshrendermodule.cpp` | ✅ | Pipeline setup + execute flow |
+| `computemeshrendermodule.h` | ✅ | World-gen pipeline member variables |
 
-Extend the cbuffer to include fields needed by terrain/biome logic:
-```cpp
-// C++ struct
-struct EICBData {
-    Mat4     ViewProjection;
-    Mat4     PreviousViewProjection;
-    Mat4     InverseViewProjection;      // NEW - needed for frustum corner calc
-    Vec4     CameraPosition;
-    Vec4     PreviousCameraPosition;     // NEW
-    uint32_t ShaderTime;                 // NEW
-    uint32_t PreviousShaderTime;         // NEW
-    float    WindStrength;               // NEW
-    float    WindDirection;              // NEW
-    int32_t  ChunkGridOffsetX;           // NEW - EI specific
-    int32_t  ChunkGridOffsetY;           // NEW - EI specific
-};
+### Current Buffer Layout
+```
+CounterBuffer (RWByteAddressBuffer, 16 bytes):
+  [0]  COUNTER_MUSHROOM   - Mushroom instance count
+  [4]  COUNTER_FLOWER     - (reserved)
+  [8]  COUNTER_BEE        - (reserved)
+  [12] COUNTER_BUTTERFLY  - (reserved)
+
+MushroomInstanceBuffer (RWStructuredBuffer<MushroomInstanceData>):
+  MAX_WORLDGEN_MUSHROOM_INSTANCES = 8192
+  Each: float4 Position (xyz = world position, w = reserved)
+
+MushroomIndirectArgs (RWStructuredBuffer<DispatchMeshArguments>):
+  Single element: {ThreadGroupCountX, Y, Z}
 ```
 
-Add counter index defines:
-```cpp
-#define COUNTER_MUSHROOM  0
-#define COUNTER_FLOWER    1
-#define COUNTER_BEE       2
-// ...
-#define MAX_MUSHROOM_INSTANCES 8192
-```
-
-Keep existing per-geometry instance data structs (MushroomInstanceData with float4 Position).
-
-### Step 2: Create `ei_common.hlsl`
-**File:** `meshNodeSample/shaders/ei_common.hlsl` (NEW)
-
-Purpose: shared HLSL header for all EI compute shaders. Replaces `common.hlsl` for the EI pipeline.
-
-Contents:
-- Include `computemeshcommon.h` (gets cbuffer at b0)
-- Include `utils.hlsl` (gets Random, Hash, PerlinNoise, ClipPlanes, AABB, etc.)
-- Include `heightmap.hlsl` (gets GetTerrainHeight, GetBiomeWeights, GetTerrainNormal, etc.)
-- Define world grid constants (same values as `common.hlsl`):
-  ```
-  grassPatchesPerDetailedTile = 16
-  detailedTilesPerTile = 8
-  tilesPerChunk = 8
-  grassSpacing = 0.25
-  detailedTileSize, tileSize, chunkSize (derived)
-  mushroomMaxDistance, flowerMaxDistance, etc.
-  ```
-- Define utility functions (ported from `common.hlsl`):
-  ```
-  GetCameraPosition(), ComputeClipPlanes()
-  GetCurvedWorldSpacePosition()
-  GetGridBoundingBox()
-  ```
-- Port `HasTree()` from `biomes.hlsl`
-- Declare UAV/SRV buffers:
-  ```
-  RWByteAddressBuffer g_Counters : register(u0);
-  RWStructuredBuffer<MushroomInstanceData> g_MushroomInstances : register(u1);
-  RWStructuredBuffer<DispatchMeshArguments> g_MushroomIndirectArgs : register(u2);
-  ```
-
-### Step 3: Create `ei_clear_counters_cs.hlsl`
-**File:** `meshNodeSample/shaders/ei_clear_counters_cs.hlsl` (NEW)
-
-```hlsl
-#include "ei_common.hlsl"
-
-[numthreads(1, 1, 1)]
-void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
-{
-    g_Counters.Store(COUNTER_MUSHROOM * 4, 0);
-    // ... zero other counters
-
-    g_MushroomIndirectArgs[0] = (DispatchMeshArguments)0;
-    // ... zero other indirect args
-}
-```
-
-### Step 4: Create `ei_generate_instances_cs.hlsl`
-**File:** `meshNodeSample/shaders/ei_generate_instances_cs.hlsl` (NEW)
-
-This is the core shader. Replaces World + ChunkGrid + BiomeTile nodes.
-
-```hlsl
-#include "ei_common.hlsl"
-
-groupshared bool g_IsChunkVisible;
-
-[numthreads(detailedTilesPerTile, detailedTilesPerTile, 1)]  // 8x8 = 64 threads
-void GenerateInstancesCS(
-    uint2 groupId : SV_GroupID,          // tile within dispatch grid
-    uint2 groupThreadId : SV_GroupThreadID  // detailed tile within tile
-)
-{
-    // Derive positions from dispatch grid
-    int2 tileGridPos = int2(ChunkGridOffsetX, ChunkGridOffsetY) * tilesPerChunk + int2(groupId);
-    int2 chunkGridPos = tileGridPos / tilesPerChunk;
-    float2 tileWorldPos = tileGridPos * tileSize;
-
-    // Chunk-level frustum cull (thread 0 computes, all threads read)
-    if (all(groupThreadId == 0)) {
-        AxisAlignedBoundingBox chunkBB = GetGridBoundingBox(chunkGridPos, chunkSize, -100, 300);
-        g_IsChunkVisible = chunkBB.IsVisible(ComputeClipPlanes());
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (!g_IsChunkVisible) return;
-
-    // Determine biome
-    float3 biomeWeights = GetBiomeWeights(tileWorldPos + tileSize * 0.5);
-    uint biome = /* classify dominant biome from weights */;
-
-    // Detailed tile level
-    int2 detailedTileGridPos = tileGridPos * detailedTilesPerTile + groupThreadId;
-    float2 detailedTileWorldPos = detailedTileGridPos * detailedTileSize;
-    float3 detailedTileCenter = GetTerrainPosition(detailedTileWorldPos + detailedTileSize * 0.5);
-    float distToCamera = distance(GetCameraPosition(), detailedTileCenter);
-
-    // Woodland biome -> mushroom generation
-    if (biome == 1) // woodland
-    {
-        int treeType;
-        float2 treePos;
-        bool hasTree = HasTree(detailedTileGridPos, treeType, treePos);
-
-        if (hasTree && distToCamera < mushroomMaxDistance * 1.5) {
-            uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
-            int mushroomCount = round(lerp(1, 3, Random(seed, 67823)));
-
-            for (int i = 0; i < mushroomCount; ++i) {
-                // Compute mushroom position near tree (same logic as biomes.hlsl)
-                float2 offset = /* ... */;
-                float3 mushroomPos = GetTerrainPosition(treePos + offset);
-
-                // AtomicAdd to get write index
-                uint idx;
-                g_Counters.InterlockedAdd(COUNTER_MUSHROOM * 4, 1, idx);
-
-                if (idx < MAX_MUSHROOM_INSTANCES) {
-                    g_MushroomInstances[idx].Position = float4(mushroomPos, 1.0);
-                }
-            }
-        }
-    }
-}
-```
-
-### Step 5: Create `ei_finalize_args_cs.hlsl`
-**File:** `meshNodeSample/shaders/ei_finalize_args_cs.hlsl` (NEW)
-
-```hlsl
-[numthreads(1, 1, 1)]
-void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
-{
-    uint mushroomCount = min(g_Counters.Load(COUNTER_MUSHROOM * 4), MAX_MUSHROOM_INSTANCES);
-    g_MushroomIndirectArgs[0].ThreadGroupCountX = mushroomCount;
-    g_MushroomIndirectArgs[0].ThreadGroupCountY = 1;
-    g_MushroomIndirectArgs[0].ThreadGroupCountZ = 1;
-}
-```
-
-### Step 6: Update mushroom mesh shader
-**File:** `meshNodeSample/shaders/mushroom_ms.hlsl`
-
-Minor changes:
-- Replace `InstanceCount` guard with buffer bounds check
-- Read position as terrain-aware float3 from float4 (w is padding)
-- The mesh shader itself stays largely the same since positions already include terrain height
-
-### Step 7: Refactor `ComputeMeshRenderModule`
-**Files:** `meshNodeSample/computemeshrendermodule.cpp`, `meshNodeSample/computemeshrendermodule.h`
-
-Major changes:
-- Add `EICBData` filling (ported from `WorkGraphRenderModule::Execute()`)
-- Add CPU-side frustum calculation (ported from `World` node in `world.hlsl`):
-  ```cpp
-  void ComputeChunkGrid(const Camera* cam, int2& outOffset, uint2& outSize) {
-      // Compute frustum corners on far plane
-      // AABB -> chunk grid bounds
-      // Same math as World node
-  }
-  ```
-- Add new buffers:
-  ```cpp
-  Buffer* m_pCounterBuffer;         // RWByteAddressBuffer
-  Buffer* m_pMushroomGlobalBuffer;  // RWStructuredBuffer for world-gen mushrooms
-  Buffer* m_pMushroomGlobalArgs;    // IndirectArgs for world-gen mushrooms
-  ```
-- Add new compute pipelines:
-  ```cpp
-  PipelineObject* m_pClearCountersPipeline;
-  PipelineObject* m_pGenerateInstancesPipeline;
-  PipelineObject* m_pFinalizeArgsPipeline;
-  RootSignature*  m_pWorldGenRootSignature;
-  ParameterSet*   m_pWorldGenParameterSet;
-  ```
-- New Execute() flow:
-  ```
-  1. Fill EICBData (ViewProjection, Camera, Time, Wind, ChunkGrid)
-  2. Dispatch ClearCounters (1,1,1)
-  3. UAV Barriers
-  4. Dispatch GenerateInstances (numTilesX, numTilesY, 1)
-  5. UAV Barriers
-  6. Dispatch FinalizeArgs (1,1,1)
-  7. UAV Barrier + Transition IndirectArgs -> IndirectArgument
-  8. Transition RenderTargets -> RTV, DepthTarget -> DSV
-  9. BeginRaster, Clear
-  10. SetPSO(mushroom), ExecuteIndirect
-  11. EndRaster
-  12. Reverse transitions
-  ```
-- Keep old simple pipelines (cube, flower, bee) as fallback/toggle
-- Add UI toggles for world-gen vs simple mode
-
-### Step 8: Update CMakeLists.txt
-**File:** `meshNodeSample/CMakeLists.txt`
-
-Add new shader files to the copy list:
-- `ei_common.hlsl`
-- `ei_clear_counters_cs.hlsl`
-- `ei_generate_instances_cs.hlsl`
-- `ei_finalize_args_cs.hlsl`
-
-### Root Signature Layout (Compute Shaders)
+### Current Root Signature Layout
+**Compute Shaders:**
 ```
 b0: CBV  - EICBData (constant buffer)
 u0: UAV  - CounterBuffer (RWByteAddressBuffer)
 u1: UAV  - MushroomInstanceBuffer (RWStructuredBuffer)
 u2: UAV  - MushroomIndirectArgs (RWStructuredBuffer)
-// Later: u3-u8 for other geometry types
 ```
 
-### Root Signature Layout (Mesh Shaders)
+**Mesh Shaders:**
 ```
 b0: CBV  - EICBData (constant buffer)
-t0: SRV  - MushroomInstanceBuffer (StructuredBuffer, same resource as u1)
+t0: SRV  - MushroomInstanceBuffer (StructuredBuffer)
 ```
 
 ---
 
-## Phase 2: Flowers (todo I.C)
+## Phase 2: Flowers (Grassland Biome)
 
-- Add flower generation to `ei_generate_instances_cs.hlsl` (grassland biome branch)
-- Port flower placement logic from GrasslandTile in `biomes.hlsl`
-- Add LOD: dense flowers (close) vs sparse flowers (far), two dispatch variants
-- Add flower counter, instance buffer, indirect args buffer
-- Add flower PSO + ExecuteIndirect call to render pass
-- Extend root signatures with flower UAV/SRV slots
+### Feasibility: ✅ HIGH
 
-## Phase 3: Terrain (todo I.D)
+**Source Analysis** (`biomes.hlsl:446-513`):
+- Flowers generated in `GrasslandTile` node
+- Generation logic:
+  ```hlsl
+  const float flowerCullDistance = flowerMaxDistance - Random(seed, 8437) * flowerMaxDistance * 0.2;
+  const bool hasFlowerOutput = isThreadVisible && (centerDistanceToCamera < flowerCullDistance);
+  const int flowerOutputCount = hasFlowerOutput * round(lerp(0, maxFlowersPerDetailedTile, Random(seed, 2134) * biomeWeight.z));
+  ```
+- LOD selection based on distance:
+  - Dense (< 100m): `flowerType == 0`, one flower per thread group
+  - Sparse (> 100m): `flowerType == 1`, 5 flowers per thread group
 
-- Add terrain chunk record generation to the CS (one per visible chunk, not per tile)
-  - Use groupshared flag: thread 0 writes terrain chunk, others skip
-- Port terrain mesh shader from original `terrainrenderer.hlsl`
-- Create terrain PSO with the original vertex output format
-- Add terrain ExecuteIndirect call (before other geometry)
+### Instance Data Structure
+```cpp
+// FlowerInstanceData - matches original DrawFlowerRecord position format
+struct FlowerInstanceData {
+    float2 Position;  // XZ world position (terrain height computed in MS)
+};
+```
 
-## Phase 4: Grass (todo I.E)
+### Counter & Buffer Additions
+```cpp
+#define COUNTER_FLOWER_DENSE   1  // close flowers (< 100m)
+#define COUNTER_FLOWER_SPARSE  2  // far flowers (100-300m)
 
-- Add dense grass generation (needs DetailedTile level, which we already have)
-- Add sparse grass generation (tile level)
-- Port grass mesh shaders from originals
-- Two PSOs + two ExecuteIndirect calls
+#define MAX_WORLDGEN_FLOWER_DENSE_INSTANCES   16384
+#define MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES  8192
+```
 
-## Phase 5: Trees/Rocks (todo I.F)
+### Generation Logic (add to `ei_generate_instances_cs.hlsl`)
+```hlsl
+// Grassland biome → flower generation
+if (biome == 2) // grassland
+{
+    const float3 biomeWeight = GetBiomeWeights(detailedTileWorldPos);
+    const float flowerCullDistance = flowerMaxDistance - Random(seed, 8437) * flowerMaxDistance * 0.2;
+    const bool hasFlowerOutput = isDetailedTileVisible && (distToCamera < flowerCullDistance);
+    const int flowerCount = hasFlowerOutput * round(lerp(0, maxFlowersPerDetailedTile, Random(seed, 2134) * biomeWeight.z));
 
-- Trees require spline generation (originally a Coalescing node)
-- Option A: Extra compute pass: GenerateTree CS -> writes spline data -> DrawSpline MS
-- Option B: Simplify trees (e.g., billboard or simpler geometry) initially
-- Rocks: similar approach to trees
+    // LOD selection
+    const bool isSparseLOD = (distToCamera > flowerSparseStartDistance);
 
-## Phase 6: Remaining (todo I.G)
+    for (int i = 0; i < flowerCount; ++i) {
+        float2 offset = float2(
+            Random(asuint(detailedTileWorldPos.x), asuint(detailedTileWorldPos.y), i, 4387),
+            Random(asuint(detailedTileWorldPos.x), asuint(detailedTileWorldPos.y), i, 8327)
+        ) * detailedTileSize;
+        float2 flowerPos = detailedTileWorldPos + offset;
 
-- Bees, butterflies (from grassland biome)
-- MountainTile specialization (rocks, sparse trees)
-- All follow the same pattern: add to generate CS + new PSO + ExecuteIndirect
+        uint counterIdx = isSparseLOD ? COUNTER_FLOWER_SPARSE : COUNTER_FLOWER_DENSE;
+        uint maxInstances = isSparseLOD ? MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES : MAX_WORLDGEN_FLOWER_DENSE_INSTANCES;
+
+        uint idx;
+        g_Counters.InterlockedAdd(counterIdx * 4, 1, idx);
+        if (idx < maxInstances) {
+            if (isSparseLOD)
+                g_FlowerSparseInstances[idx].Position = flowerPos;
+            else
+                g_FlowerDenseInstances[idx].Position = flowerPos;
+        }
+    }
+}
+```
+
+### New Files Required
+| File | Purpose |
+|------|---------|
+| `shaders/flower_dense_worldgen_ms.hlsl` | Dense flower mesh shader (port from FlowerMeshShader) |
+| `shaders/flower_sparse_worldgen_ms.hlsl` | Sparse flower mesh shader (port from SparseFlowerMeshShader) |
+
+### PSO & ExecuteIndirect
+- **2 PSOs**: `FlowerDenseMS`, `FlowerSparseMS`
+- **2 ExecuteIndirect calls** in render pass
 
 ---
 
-## Files Summary
+## Phase 3: Bees & Butterflies (Grassland Biome Insects)
 
-### New Files
+### Feasibility: ✅ HIGH
+
+**Source Analysis** (`biomes.hlsl:456-461`, `414-443`):
+- Bees: 30% chance on flower, distance < 40m, daytime only
+- Butterflies: 2% chance per detailed tile, distance < 25m, daytime only
+- Both use `DrawInsectRecord` with `float3 position`
+
+### Instance Data Structure
+```cpp
+// InsectInstanceData - same as original DrawInsectRecord
+struct BeeInstanceData {
+    float4 Position;  // xyz = world position, w = reserved
+};
+struct ButterflyInstanceData {
+    float4 Position;  // xyz = world position, w = reserved
+};
+```
+
+### Counter & Buffer Additions
+```cpp
+#define COUNTER_BEE        3
+#define COUNTER_BUTTERFLY  4
+
+#define MAX_WORLDGEN_BEE_INSTANCES        2048
+#define MAX_WORLDGEN_BUTTERFLY_INSTANCES  2048
+```
+
+### Generation Logic
+```hlsl
+// Daytime check (from common.hlsl)
+static const float nightStartTime = 18.f;
+static const float nightEndTime   = 6.f;
+const float timeOfDay = 12.0;  // Fixed for now, or pass from CB
+const bool isNight = (timeOfDay > nightStartTime) || (timeOfDay < nightEndTime);
+
+// Inside grassland biome, after flower generation:
+// Bee: 30% chance on flower, < 40m, daytime only
+if (!isNight && distToCamera < beeMaxDistance && flowerCount > 0 && Random(seed, 2378) < 0.3) {
+    uint idx;
+    g_Counters.InterlockedAdd(COUNTER_BEE * 4, 1, idx);
+    if (idx < MAX_WORLDGEN_BEE_INSTANCES) {
+        // Use first flower position
+        g_BeeInstances[idx].Position = float4(GetTerrainPosition(detailedTileWorldPos), 1.0);
+    }
+}
+
+// Butterfly: 2% chance per detailed tile, < 25m, daytime only
+if (!isNight && distToCamera < butterflyMaxDistance && Random(seed, 1998) < 0.02) {
+    uint idx;
+    g_Counters.InterlockedAdd(COUNTER_BUTTERFLY * 4, 1, idx);
+    if (idx < MAX_WORLDGEN_BUTTERFLY_INSTANCES) {
+        g_ButterflyInstances[idx].Position = float4(detailedTileCenter, 1.0);
+    }
+}
+```
+
+### New Files Required
 | File | Purpose |
 |------|---------|
-| `shaders/ei_common.hlsl` | Shared HLSL header for EI compute shaders |
-| `shaders/ei_clear_counters_cs.hlsl` | Clear all counters + indirect args |
-| `shaders/ei_generate_instances_cs.hlsl` | Main instance generation (replaces Work Graph nodes) |
-| `shaders/ei_finalize_args_cs.hlsl` | Counter -> DispatchMesh indirect args |
+| `shaders/bee_worldgen_ms.hlsl` | Bee mesh shader (port from BeeMeshShader) |
+| `shaders/butterfly_worldgen_ms.hlsl` | Butterfly mesh shader (port from ButterflyMeshShader) |
+
+### Key Porting Notes
+- Original shaders use `GetInsectPosition(time)` for animated flight paths
+- Wing animation uses `RotateAroundPoint2d` from `utils.hlsl`
+- Distance fade: `smoothstep(beeFadeStartDistance, beeMaxDistance, distance)`
+- Night fade: `smoothstep(nightStart, nightStart-1, timeOfDay)`
+
+---
+
+## Phase 4: Grass (Dense & Sparse) - Option B: Separate Pass
+
+### Feasibility: ✅ HIGH (with separate pass)
+
+**决策：采用 Option B - 分离的 Dense Grass Compute Pass**
+
+### Why Option B?
+原始 Work Graph 使用两级节点：
+1. `BiomeTile` → 输出 `DetailedTile` records
+2. `DetailedTile` → 每个 grass patch (16x16 = 256) 作为独立线程
+
+在单一 CS 中嵌套 256 次迭代会导致：
+- 每次迭代包含 `GetTerrainPosition`、`GetTerrainNormal`、多次 `Random` 调用
+- 64 threads × 256 iterations = 16384 terrain lookups per tile
+- 严重的性能问题
+
+**Option B 解决方案：**
+```
+GenerateInstancesCS → writes DetailedTileRecords (for grass-eligible tiles)
+                    ↓ UAV Barrier
+FinalizeDetailedTileArgsCS → writes {DetailedTileCount, 1, 1}
+                    ↓ UAV Barrier + Transition
+ExecuteIndirect(GenerateDenseGrassCS) → 16×16 threads per group
+                                       one thread = one grass patch
+                    ↓ UAV Barrier
+FinalizeArgsCS → normal finalization
+```
+
+### Instance Data Structures
+```cpp
+// DetailedTileRecord - intermediate data for dense grass pass
+struct DetailedTileRecord {
+    int2   GridPosition;      // Detailed tile grid position
+    float3 BiomeWeights;      // Pre-computed biome weights
+    float  DistanceToCamera;  // Pre-computed for LOD
+};
+
+// DenseGrassInstanceData
+struct DenseGrassInstanceData {
+    float4 Position;     // xyz = world position with terrain height
+    float  Height;       // Grass blade height (0.2 - 0.55)
+    uint   BladeOffset;  // 0 or 1 for split rendering
+    float  Padding[2];
+};
+
+// SparseGrassInstanceData
+struct SparseGrassInstanceData {
+    int2 GridPosition;  // Grid position (world pos computed in MS)
+    int2 Padding;
+};
+```
+
+### Counter & Buffer Additions
+```cpp
+#define COUNTER_DETAILED_TILE  5  // For dense grass intermediate pass
+#define COUNTER_DENSE_GRASS    6
+#define COUNTER_SPARSE_GRASS   7
+
+#define MAX_WORLDGEN_DETAILED_TILE_RECORDS   4096
+#define MAX_WORLDGEN_DENSE_GRASS_INSTANCES   65536
+#define MAX_WORLDGEN_SPARSE_GRASS_INSTANCES  16384
+```
+
+### Pass 1: GenerateInstancesCS (Tile Level)
+```hlsl
+// Sparse grass: tile level, 80-250m distance
+if (distToCamera > denseGrassMaxDistance && distToCamera < sparseGrassMaxDistance) {
+    if (IsSphereVisible(threadCenterCurvedWorldPos, radius, ComputeClipPlanes())) {
+        uint idx;
+        g_Counters.InterlockedAdd(COUNTER_SPARSE_GRASS * 4, 1, idx);
+        if (idx < MAX_WORLDGEN_SPARSE_GRASS_INSTANCES) {
+            g_SparseGrassInstances[idx].GridPosition = detailedTileGridPos;
+        }
+    }
+}
+
+// Dense grass: write DetailedTileRecord for Pass 1b
+if (distToCamera < denseGrassMaxDistance) {
+    float3 biomeW = GetBiomeWeights(detailedTileWorldPos);
+    // Skip mountain biome (biomeW.x dominant)
+    if (biomeW.x < 0.5) {
+        uint idx;
+        g_Counters.InterlockedAdd(COUNTER_DETAILED_TILE * 4, 1, idx);
+        if (idx < MAX_WORLDGEN_DETAILED_TILE_RECORDS) {
+            g_DetailedTileRecords[idx].GridPosition = detailedTileGridPos;
+            g_DetailedTileRecords[idx].BiomeWeights = biomeW;
+            g_DetailedTileRecords[idx].DistanceToCamera = distToCamera;
+        }
+    }
+}
+```
+
+### Pass 1b: GenerateDenseGrassCS (Grass Patch Level)
+```hlsl
+// ei_generate_dense_grass_cs.hlsl
+// Dispatch: ExecuteIndirect with {DetailedTileCount, 1, 1}
+// NumThreads: 16, 16, 1 (one thread per grass patch)
+
+[numthreads(grassPatchesPerDetailedTile, grassPatchesPerDetailedTile, 1)]
+void GenerateDenseGrassCS(
+    uint  groupId : SV_GroupID,           // DetailedTile index
+    uint2 groupThreadId : SV_GroupThreadID  // Grass patch within tile
+)
+{
+    if (groupId >= g_Counters.Load(COUNTER_DETAILED_TILE * 4)) return;
+
+    DetailedTileRecord tile = g_DetailedTileRecords[groupId];
+    int2 grassGridPos = tile.GridPosition * grassPatchesPerDetailedTile + int2(groupThreadId);
+    float2 grassWorldPos = (grassGridPos + GetGrassOffset(grassGridPos)) * grassSpacing;
+    float3 grassPos = GetTerrainPosition(grassWorldPos);
+
+    // Terrain normal check
+    float3 patchNormal = GetTerrainNormal(grassWorldPos);
+    if (patchNormal.y < 0.55) return;
+
+    // Biome transition cull
+    if (Random(asuint(grassPos.x), asuint(grassPos.z), 2378) < tile.BiomeWeights.x * 2) return;
+
+    // Distance check
+    float grassDist = distance(GetCameraPosition(), grassPos);
+    if (grassDist > denseGrassMaxDistance) return;
+
+    // Frustum cull
+    if (!IsSphereVisible(GetCurvedWorldSpacePosition(grassPos), 4 * grassSpacing, ComputeClipPlanes())) return;
+
+    // Height variation
+    float grassHeight = lerp(0.2, 0.55, Random(grassGridPos.x, grassGridPos.y, 34567));
+
+    // Split output for high detail (close range)
+    bool hasSplitOutput = lerp(32.f, 2., pow(saturate(grassDist / (denseGrassMaxDistance * 1.05)), 0.75)) > 16.f;
+
+    uint idx;
+    g_Counters.InterlockedAdd(COUNTER_DENSE_GRASS * 4, hasSplitOutput ? 2 : 1, idx);
+
+    if (idx < MAX_WORLDGEN_DENSE_GRASS_INSTANCES) {
+        g_DenseGrassInstances[idx].Position = float4(grassPos, 1.0);
+        g_DenseGrassInstances[idx].Height = grassHeight;
+        g_DenseGrassInstances[idx].BladeOffset = 0;
+
+        if (hasSplitOutput && idx + 1 < MAX_WORLDGEN_DENSE_GRASS_INSTANCES) {
+            g_DenseGrassInstances[idx + 1] = g_DenseGrassInstances[idx];
+            g_DenseGrassInstances[idx + 1].BladeOffset = 1;
+        }
+    }
+}
+```
+
+### New Files Required
+| File | Purpose |
+|------|---------|
+| `shaders/ei_generate_dense_grass_cs.hlsl` | Dense grass generation (Pass 1b) |
+| `shaders/densegrass_worldgen_ms.hlsl` | Dense grass mesh shader |
+| `shaders/sparsegrass_worldgen_ms.hlsl` | Sparse grass mesh shader |
+
+### PSO & ExecuteIndirect
+- **1 Compute PSO**: `GenerateDenseGrassCS` (ExecuteIndirect)
+- **2 Mesh PSOs**: `DenseGrassMS`, `SparseGrassMS`
+- **2 ExecuteIndirect calls** in render pass
+
+---
+
+## Phase 5: Trees & Rocks (Spline) - Amplification Shader Approach
+
+### Feasibility Analysis: Amplification Shader for Spline Generation
+
+**Original Work Graph Architecture:**
+```
+BiomeTile → GenerateTreeRecord (float2 position)
+         ↓
+GenerateTree (coalescing node, 32 threads)
+         ↓ generates spline control points
+DrawSplineRecord (complex: 8 control points × position/radius/vertexCount/noise)
+         ↓
+SplineMeshShader (renders spline geometry)
+```
+
+**Challenge: DrawSplineRecord is LARGE**
+```cpp
+struct DrawSplineRecord {
+    uint3  dispatchGrid;                                    // 12 bytes
+    float3 color[32];                                       // 384 bytes
+    float  rotationOffset[32];                              // 128 bytes
+    float2 windStrength[32];                                // 256 bytes
+    uint   controlPointCount[32];                           // 128 bytes
+    float3 controlPointPositions[32 * 8];                   // 3072 bytes
+    uint   controlPointVertexCounts[32 * 8];                // 1024 bytes
+    float2 controlPointRadii[32 * 8];                       // 2048 bytes
+    float  controlPointNoiseAmplitudes[32 * 8];             // 1024 bytes
+};
+// Total: ~8 KB per record (for 32 splines)
+```
+
+### Amplification Shader Solution
+
+**Key Insight:** AS payload 有 16KB 限制，但我们可以：
+1. 每棵树单独 dispatch AS（不批量处理 32 棵）
+2. AS 生成单棵树的 spline 数据（最多 3 splines for Oak, 2 for Pine）
+3. 通过 payload 传递给 MS
+
+**Proposed Architecture:**
+```
+GenerateInstancesCS → TreeInstanceBuffer (position, type, seed)
+                    ↓
+FinalizeArgsCS → TreeIndirectArgs = {TreeCount, 1, 1}
+                    ↓
+ExecuteIndirect(TreeAmplificationShader)
+                    ↓ per-tree dispatch
+TreeAmplificationShader:
+  ├── Read TreeInstanceData[groupId]
+  ├── Generate spline control points (same logic as tree.hlsl)
+  ├── Pack into SplinePayload (~500 bytes per tree)
+  └── DispatchMesh(numSplines, splinePayload)
+                    ↓
+SplineMeshShader:
+  ├── Read splinePayload
+  └── Render spline geometry (same logic as splinerenderer.hlsl)
+```
+
+### Instance Data Structure
+```cpp
+// TreeInstanceData - input to Amplification Shader
+struct TreeInstanceData {
+    float2 Position;   // XZ world position
+    uint   TreeType;   // 0 = Oak, 1 = Pine
+    uint   Seed;       // Pre-computed seed for randomization
+};
+
+#define COUNTER_TREE  8
+#define MAX_WORLDGEN_TREE_INSTANCES  4096
+```
+
+### SplinePayload Structure (AS → MS)
+```hlsl
+// Per-spline data in payload (fits within 16KB limit)
+struct SplineControlPoint {
+    float3 Position;
+    uint   VertexCount;
+    float2 Radius;
+    float  NoiseAmplitude;
+    float  Padding;
+};
+
+struct SplinePayload {
+    // Per-spline data (max 3 splines per tree)
+    float3 SplineColor;
+    float  RotationOffset;
+    float2 WindStrength;
+    uint   ControlPointCount;
+    uint   SplineIndex;
+    SplineControlPoint ControlPoints[8];  // 8 control points max
+};
+// Size: ~3 + 1 + 2 + 1 + 1 + (8 * 8) = 72 floats = 288 bytes per spline
+// 3 splines = 864 bytes << 16KB limit ✅
+```
+
+### TreeAmplificationShader
+```hlsl
+// tree_worldgen_as.hlsl
+
+struct TreePayload {
+    SplinePayload Splines[3];  // Max 3 splines (Oak has 3, Pine has 2)
+};
+
+[numthreads(1, 1, 1)]
+void TreeAmplificationShader(
+    uint groupId : SV_GroupID,
+    out payload TreePayload outPayload
+)
+{
+    TreeInstanceData tree = g_TreeInstances[groupId];
+    float3 basePosition = GetTerrainPosition(tree.Position);
+    uint seed = tree.Seed;
+
+    uint numSplines = 0;
+
+    if (tree.TreeType == 0) {
+        // Oak tree: trunk + branch + leaves (same logic as GenerateOakTree)
+        numSplines = 3;
+
+        // Trunk spline
+        outPayload.Splines[0].SplineColor = float3(0.18, 0.12, 0.10) * 6;
+        outPayload.Splines[0].ControlPointCount = 5;
+        // ... fill control points (same logic as tree.hlsl:59-101)
+
+        // Branch spline
+        outPayload.Splines[1].SplineColor = float3(0.18, 0.12, 0.10) * 6;
+        outPayload.Splines[1].ControlPointCount = 3;
+        // ... fill control points
+
+        // Leaves spline
+        outPayload.Splines[2].SplineColor = float3(0.3, 0.3, 0.0) * lerp(0.7, 1.3, Random(seed, 1456));
+        outPayload.Splines[2].ControlPointCount = 4;
+        // ... fill control points
+
+    } else {
+        // Pine tree: trunk + leaves (same logic as GeneratePineTree)
+        numSplines = 2;
+
+        // Trunk spline
+        outPayload.Splines[0].SplineColor = float3(1.08, 0.72, 0.6);
+        outPayload.Splines[0].ControlPointCount = 2;
+        // ... fill control points
+
+        // Leaves spline
+        outPayload.Splines[1].SplineColor = /* computed green color */;
+        outPayload.Splines[1].ControlPointCount = 7;
+        // ... fill control points
+    }
+
+    DispatchMesh(numSplines, 1, 1);
+}
+```
+
+### SplineMeshShader (Modified)
+```hlsl
+// spline_worldgen_ms.hlsl
+
+[numthreads(128, 1, 1)]
+[OutputTopology("triangle")]
+void SplineMeshShader(
+    uint threadId : SV_GroupThreadID,
+    uint splineIndex : SV_GroupID,
+    in payload TreePayload inPayload,
+    out indices uint3 tris[128],
+    out vertices TransformedVertex verts[64]
+)
+{
+    SplinePayload spline = inPayload.Splines[splineIndex];
+
+    // Same rendering logic as original splinerenderer.hlsl
+    // but reads from payload instead of DispatchNodeInputRecord
+    // ...
+}
+```
+
+### Rocks: Same Approach (Simpler)
+```cpp
+// RockInstanceData
+struct RockInstanceData {
+    float2 Position;
+    float  Rotation;
+    float  Scale;
+};
+
+#define COUNTER_ROCK  9
+#define MAX_WORLDGEN_ROCK_INSTANCES  2048
+```
+
+Rocks 使用简化的 spline（1-2 个控制点），或者直接使用 Mesh Shader 而不需要 AS。
+
+### Amplification Shader Benefits
+
+| Aspect | Billboard | Amplification Shader |
+|--------|-----------|---------------------|
+| Visual Quality | Low (flat) | High (3D spline) |
+| Complexity | Simple | Medium |
+| Performance | Best | Good |
+| Memory | Minimal | ~1KB per tree in payload |
+| Code Reuse | New code | Reuses tree.hlsl logic |
+
+### New Files Required
+| File | Purpose |
+|------|---------|
+| `shaders/tree_worldgen_as.hlsl` | Tree Amplification Shader (generates splines) |
+| `shaders/spline_worldgen_ms.hlsl` | Spline Mesh Shader (renders splines from payload) |
+| `shaders/rock_worldgen_ms.hlsl` | Rock mesh shader |
+
+### PSO Configuration
+```cpp
+// Tree PSO: AS + MS + PS
+D3D12_MESH_SHADER_PIPELINE_STATE_DESC treePsoDesc = {};
+treePsoDesc.AS = treeAS;
+treePsoDesc.MS = splineMS;
+treePsoDesc.PS = splinePS;
+```
+
+---
+
+## Phase 6: Terrain Chunks
+
+### Feasibility: ✅ HIGH (但需要特殊的 per-chunk 生成)
+
+**Source Analysis:**
+- 原始 `DrawTerrainChunkRecord` 包含：chunkGridPosition, levelOfDetail, levelOfDetailTransition
+- LOD 基于距离计算
+- LOD transition flags 处理相邻 chunk 的 LOD 差异
+
+### Instance Data Structure
+```cpp
+// TerrainChunkInstanceData
+struct TerrainChunkInstanceData {
+    int2   ChunkGridPosition;
+    int    LevelOfDetail;        // 0 = highest, increases with distance
+    uint   LODTransitionFlags;   // Packed bool4 for neighbor LOD transitions
+};
+```
+
+### Counter & Buffer Additions
+```cpp
+#define COUNTER_TERRAIN  10
+
+#define MAX_WORLDGEN_TERRAIN_INSTANCES  256
+```
+
+### Generation Logic (Per-Chunk, Not Per-Tile)
+```hlsl
+// Thread 0 of each tile group checks if this is a new chunk
+if (all(groupThreadId == 0)) {
+    int2 chunkGridPos = tileGridPos / (int)tilesPerChunk;
+
+    // Check if we're the first tile in this chunk (avoid duplicates)
+    if (all((tileGridPos % (int)tilesPerChunk) == 0)) {
+        // Compute LOD based on distance
+        float3 chunkCenter = float3(chunkGridPos.x + 0.5, 0, chunkGridPos.y + 0.5) * chunkSize;
+        float3 terrainChunkCenter = GetTerrainPosition(chunkCenter.xz);
+        float chunkDist = distance(GetCameraPosition(), terrainChunkCenter);
+        int lod = (int)(chunkDist / 100.0);  // LOD 0 at < 100m, etc.
+
+        uint idx;
+        g_Counters.InterlockedAdd(COUNTER_TERRAIN * 4, 1, idx);
+        if (idx < MAX_WORLDGEN_TERRAIN_INSTANCES) {
+            g_TerrainInstances[idx].ChunkGridPosition = chunkGridPos;
+            g_TerrainInstances[idx].LevelOfDetail = lod;
+            g_TerrainInstances[idx].LODTransitionFlags = 0;  // TODO: neighbor LOD check
+        }
+    }
+}
+```
+
+### New Files Required
+| File | Purpose |
+|------|---------|
+| `shaders/terrain_worldgen_ms.hlsl` | Terrain chunk mesh shader (port from terrainrenderer.hlsl) |
+
+---
+
+## Complete Buffer Layout (All Phases)
+
+### Counter Buffer Layout
+```
+CounterBuffer (RWByteAddressBuffer, 44 bytes):
+
+Offset  Index  Geometry Type          Max Instances
+────────────────────────────────────────────────────────
+[0]     0      Mushroom               8,192
+[4]     1      Flower (Dense)         16,384
+[8]     2      Flower (Sparse)        8,192
+[12]    3      Bee                    2,048
+[16]    4      Butterfly              2,048
+[20]    5      DetailedTile (temp)    4,096
+[24]    6      Dense Grass            65,536
+[28]    7      Sparse Grass           16,384
+[32]    8      Tree                   4,096
+[36]    9      Rock                   2,048
+[40]    10     Terrain Chunk          256
+```
+
+### Instance Buffer Memory Summary
+```
+Buffer                        Struct Size   Max Instances   Total Size
+─────────────────────────────────────────────────────────────────────
+MushroomInstanceBuffer        16 bytes      8,192           128 KB
+FlowerDenseInstanceBuffer     8 bytes       16,384          128 KB
+FlowerSparseInstanceBuffer    8 bytes       8,192           64 KB
+BeeInstanceBuffer             16 bytes      2,048           32 KB
+ButterflyInstanceBuffer       16 bytes      2,048           32 KB
+DetailedTileRecordBuffer      24 bytes      4,096           96 KB
+DenseGrassInstanceBuffer      24 bytes      65,536          1.5 MB
+SparseGrassInstanceBuffer     16 bytes      16,384          256 KB
+TreeInstanceBuffer            16 bytes      4,096           64 KB
+RockInstanceBuffer            16 bytes      2,048           32 KB
+TerrainChunkInstanceBuffer    16 bytes      256             4 KB
+─────────────────────────────────────────────────────────────────────
+Total GPU Memory:                                           ~2.4 MB
+```
+
+---
+
+## Extended Root Signature Layout
+
+### Compute Shaders (All Phases)
+```
+Slot  Type  Resource
+────────────────────────────────────────────────────
+b0    CBV   EICBData (constant buffer)
+u0    UAV   CounterBuffer (RWByteAddressBuffer)
+u1    UAV   MushroomInstanceBuffer
+u2    UAV   MushroomIndirectArgs
+u3    UAV   FlowerDenseInstanceBuffer
+u4    UAV   FlowerDenseIndirectArgs
+u5    UAV   FlowerSparseInstanceBuffer
+u6    UAV   FlowerSparseIndirectArgs
+u7    UAV   BeeInstanceBuffer
+u8    UAV   BeeIndirectArgs
+u9    UAV   ButterflyInstanceBuffer
+u10   UAV   ButterflyIndirectArgs
+u11   UAV   DetailedTileRecordBuffer
+u12   UAV   DetailedTileIndirectArgs
+u13   UAV   DenseGrassInstanceBuffer
+u14   UAV   DenseGrassIndirectArgs
+u15   UAV   SparseGrassInstanceBuffer
+u16   UAV   SparseGrassIndirectArgs
+u17   UAV   TreeInstanceBuffer
+u18   UAV   TreeIndirectArgs
+u19   UAV   RockInstanceBuffer
+u20   UAV   RockIndirectArgs
+u21   UAV   TerrainChunkInstanceBuffer
+u22   UAV   TerrainChunkIndirectArgs
+```
+
+### Mesh Shaders (Per-Geometry PSO)
+```
+Each mesh shader PSO has its own root signature:
+b0    CBV   EICBData
+t0    SRV   [GeometryType]InstanceBuffer (same resource as UAV)
+```
+
+### Amplification + Mesh Shader (Tree PSO)
+```
+b0    CBV   EICBData
+t0    SRV   TreeInstanceBuffer
+// Payload passed via groupshared/payload mechanism
+```
+
+---
+
+## Render Order (Z-buffer correctness)
+
+```
+1. Terrain       (opaque, large, renders first for early-Z)
+2. Trees         (AS+MS, opaque/alpha-test)
+3. Rocks         (opaque)
+4. Mushrooms     (opaque)
+5. Flowers Dense (alpha-test)
+6. Flowers Sparse(alpha-test)
+7. Dense Grass   (alpha-test)
+8. Sparse Grass  (alpha-test)
+9. Bees          (alpha-blend, animated)
+10. Butterflies  (alpha-blend, animated)
+```
+
+---
+
+## Implementation Order
+
+```
+Phase 1: Mushroom Pipeline ✅ (已完成)
+    ↓
+Phase 2: Flowers (2 LOD levels)
+    - 2.1: Extend computemeshcommon.h with FlowerInstanceData
+    - 2.2: Add flower generation to ei_generate_instances_cs.hlsl
+    - 2.3: Create flower_dense_worldgen_ms.hlsl
+    - 2.4: Create flower_sparse_worldgen_ms.hlsl
+    - 2.5: Add flower buffers/PSOs to computemeshrendermodule
+    ↓
+Phase 3: Bees & Butterflies
+    - 3.1: Add insect generation to ei_generate_instances_cs.hlsl
+    - 3.2: Create bee_worldgen_ms.hlsl
+    - 3.3: Create butterfly_worldgen_ms.hlsl
+    - 3.4: Add insect buffers/PSOs (daytime-only logic)
+    ↓
+Phase 4: Grass (Option B: Separate Pass)
+    - 4.1: Add DetailedTileRecord, grass instance data structures
+    - 4.2: Add sparse grass + DetailedTileRecord generation to main CS
+    - 4.3: Create ei_generate_dense_grass_cs.hlsl (Pass 1b)
+    - 4.4: Update barrier sequence for Pass 1b
+    - 4.5: Create densegrass_worldgen_ms.hlsl, sparsegrass_worldgen_ms.hlsl
+    ↓
+Phase 5: Trees & Rocks (Amplification Shader)
+    - 5.1: Add TreeInstanceData, RockInstanceData
+    - 5.2: Add tree/rock instance generation using HasTree()
+    - 5.3: Create tree_worldgen_as.hlsl (Amplification Shader)
+    - 5.4: Create spline_worldgen_ms.hlsl (port splinerenderer.hlsl)
+    - 5.5: Create rock_worldgen_ms.hlsl
+    - 5.6: Configure AS+MS PSO for trees
+    ↓
+Phase 6: Terrain
+    - 6.1: Add TerrainChunkInstanceData
+    - 6.2: Add terrain chunk generation (per-chunk, not per-tile)
+    - 6.3: Create terrain_worldgen_ms.hlsl (port from terrainrenderer.hlsl)
+```
+
+---
+
+## Files Summary (All Phases)
+
+### New Shader Files
+| File | Phase | Purpose |
+|------|-------|---------|
+| `shaders/ei_common.hlsl` | 1 ✅ | Shared HLSL header for EI compute shaders |
+| `shaders/ei_clear_counters_cs.hlsl` | 1 ✅ | Clear all counters + indirect args |
+| `shaders/ei_generate_instances_cs.hlsl` | 1-6 | Main instance generation (ALL biomes/geometry) |
+| `shaders/ei_finalize_args_cs.hlsl` | 1 ✅ | Counter → DispatchMesh indirect args |
+| `shaders/mushroom_worldgen_ms.hlsl` | 1 ✅ | World-gen mushroom mesh shader |
+| `shaders/flower_dense_worldgen_ms.hlsl` | 2 | World-gen dense flower mesh shader |
+| `shaders/flower_sparse_worldgen_ms.hlsl` | 2 | World-gen sparse flower mesh shader |
+| `shaders/bee_worldgen_ms.hlsl` | 3 | World-gen bee mesh shader |
+| `shaders/butterfly_worldgen_ms.hlsl` | 3 | World-gen butterfly mesh shader |
+| `shaders/ei_generate_dense_grass_cs.hlsl` | 4 | Dense grass generation (Pass 1b) |
+| `shaders/densegrass_worldgen_ms.hlsl` | 4 | World-gen dense grass mesh shader |
+| `shaders/sparsegrass_worldgen_ms.hlsl` | 4 | World-gen sparse grass mesh shader |
+| `shaders/tree_worldgen_as.hlsl` | 5 | **Tree Amplification Shader** |
+| `shaders/spline_worldgen_ms.hlsl` | 5 | Spline Mesh Shader (from AS payload) |
+| `shaders/rock_worldgen_ms.hlsl` | 5 | Rock mesh shader |
+| `shaders/terrain_worldgen_ms.hlsl` | 6 | Terrain chunk mesh shader |
 
 ### Modified Files
-| File | Changes |
-|------|---------|
-| `shaders/computemeshcommon.h` | Extend cbuffer with terrain/wind/grid fields |
-| `shaders/mushroom_ms.hlsl` | Minor: instance bounds check update |
-| `computemeshrendermodule.cpp` | Major: new pipeline setup + execute flow |
-| `computemeshrendermodule.h` | Major: new member variables for world-gen pipeline |
-| `CMakeLists.txt` | Add new shader files |
+| File | Phase | Changes |
+|------|-------|---------|
+| `shaders/computemeshcommon.h` | 1-6 | Add all instance structs, counter indices, payload structs |
+| `computemeshrendermodule.cpp` | 1-6 | Buffers, PSOs (including AS+MS), root sigs, execute flow |
+| `computemeshrendermodule.h` | 1-6 | Member variables for all geometry types |
 
 ---
 
 ## Verification Plan
 
-### Phase 1 (Mushrooms) Testing
-1. **Build & Run**: Compile C++, verify shader compilation at startup (DXC output in log)
-2. **Visual Check**: Mushrooms should appear scattered across the terrain in woodland biome areas
-3. **Camera Movement**: Moving the camera should show frustum-dependent generation (mushrooms appear/disappear as view changes)
-4. **UI Toggle**: Switch between simple mode (grid) and world-gen mode to compare
-5. **PIX/RenderDoc Capture**: Verify:
-   - Counter values after generate pass
-   - Instance buffer contents (positions should be terrain-aware)
-   - IndirectArgs values after finalize pass
-   - Correct number of mesh shader dispatches
-6. **Edge Cases**:
-   - Camera at world origin
-   - Camera looking straight down
-   - Camera facing away from terrain (should generate zero mushrooms)
+### Phase 1 (Mushrooms) ✅
+已完成验证。
+
+### Phase 2 (Flowers) Testing
+1. **Visual Check**: Flowers in grassland biome areas
+2. **LOD Transition**: At ~100m, flowers should switch from dense to sparse rendering
+3. **Biome Blending**: Flower density should follow `biomeWeight.z`
+4. **PIX**: Verify two separate ExecuteIndirect calls for dense vs sparse
+
+### Phase 3 (Insects) Testing
+1. **Daytime Check**: Bees and butterflies only appear during daytime
+2. **Distance Check**: Bees < 40m, butterflies < 25m
+3. **Animation**: Verify wing/flight animation via ShaderTime
+
+### Phase 4 (Grass) Testing
+1. **Pass 1b Execution**: Verify ExecuteIndirect(GenerateDenseGrassCS) dispatches correctly
+2. **DetailedTileRecord Count**: Check counter value before/after Pass 1b
+3. **Performance**: Compare frame time vs hypothetical nested loop approach
+4. **LOD Transition**: Dense (< 80m) to sparse (80-250m) smooth transition
+
+### Phase 5 (Trees/Rocks) Testing
+1. **AS Dispatch**: Verify TreeAmplificationShader dispatches correct number of MS groups
+2. **Payload Data**: Use PIX to inspect payload contents
+3. **Spline Quality**: Compare rendered trees with original Work Graph version
+4. **Tree Types**: Oak (3 splines) vs Pine (2 splines) correct
+5. **Wind Animation**: Verify wind affects tree leaves
+
+### Phase 6 (Terrain) Testing
+1. **Chunk Coverage**: All visible chunks should have terrain
+2. **LOD Levels**: Higher LOD at distance
+3. **No Gaps**: LOD transitions should not show gaps
+4. **Render Order**: Terrain renders first (behind other geometry)
