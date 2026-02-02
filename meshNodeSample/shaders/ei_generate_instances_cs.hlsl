@@ -45,7 +45,42 @@ void GenerateInstancesCS(
         return;
 
     // ==========================================
-    // Tile-level frustum cull
+    // Terrain Chunk Generation (BEFORE tile-level cull!)
+    // Only thread (0,0) of tile (0,0) within each chunk generates terrain
+    // This matches the original ChunkGrid behavior where terrain is generated
+    // per-chunk, independent of individual tile visibility.
+    // ==========================================
+
+    int2 localTileInChunk = tileGridPos - chunkGridPos * (int)tilesPerChunk;
+
+    if (all(groupThreadId == 0) && all(localTileInChunk == 0))
+    {
+        // Calculate LOD based on chunk center distance to camera
+        // (same as GetTerrainChunkLevelOfDetail in world.hlsl)
+        float2 chunkCenterWorld = (float2(chunkGridPos) + 0.5) * chunkSize;
+        float3 chunkTerrainCenter = GetTerrainPosition(chunkCenterWorld);
+        float chunkDist = distance(GetCameraPosition(), chunkTerrainCenter);
+
+        // LOD = clamp(distance / (3 * chunkSize), 0, 3)
+        int lod = clamp((int)(chunkDist / (3.0 * chunkSize)), 0, 3);
+
+        // AtomicAdd to get write index
+        uint idx;
+        g_Counters.InterlockedAdd(COUNTER_TERRAIN * 4, 1, idx);
+
+        if (idx < MAX_WORLDGEN_TERRAIN_INSTANCES)
+        {
+            TerrainChunkInstanceData inst;
+            inst.ChunkGridPositionX = chunkGridPos.x;
+            inst.ChunkGridPositionY = chunkGridPos.y;
+            inst.LevelOfDetail = lod;
+            inst.LODTransitionFlags = 0;  // Simplified: no LOD transition handling for now
+            g_TerrainInstances[idx] = inst;
+        }
+    }
+
+    // ==========================================
+    // Tile-level frustum cull (for tile-based geometry like mushrooms)
     // ==========================================
 
     const AxisAlignedBoundingBox tileBB = GetGridBoundingBox(tileGridPos, tileSize, -100, 300);
@@ -122,5 +157,5 @@ void GenerateInstancesCS(
 
     // Future phases will add more geometry types here:
     // - Grassland biome: flowers, bees, butterflies
-    // - All biomes: terrain chunks, grass
+    // - All biomes: grass
 }

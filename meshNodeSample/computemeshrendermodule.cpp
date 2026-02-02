@@ -80,9 +80,12 @@ void ComputeMeshRenderModule::CleanupPipeline(GeometryPipeline& p)
 void ComputeMeshRenderModule::CleanupWorldGenPipeline()
 {
     if (m_pWorldGenMushroomPSO) m_pWorldGenMushroomPSO->Release();
+    if (m_pWorldGenTerrainPSO) m_pWorldGenTerrainPSO->Release();
     if (m_pWorldGenCommandSig)  m_pWorldGenCommandSig->Release();
     if (m_pWorldGenMeshParamSet)  delete m_pWorldGenMeshParamSet;
     if (m_pWorldGenMeshRootSig)   delete m_pWorldGenMeshRootSig;
+    if (m_pWorldGenTerrainParamSet)  delete m_pWorldGenTerrainParamSet;
+    if (m_pWorldGenTerrainRootSig)   delete m_pWorldGenTerrainRootSig;
     if (m_pClearCountersPipeline)    delete m_pClearCountersPipeline;
     if (m_pGenerateInstancesPipeline) delete m_pGenerateInstancesPipeline;
     if (m_pFinalizeArgsPipeline)     delete m_pFinalizeArgsPipeline;
@@ -91,11 +94,16 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pCounterBuffer)           delete m_pCounterBuffer;
     if (m_pWorldGenMushroomBuffer)  delete m_pWorldGenMushroomBuffer;
     if (m_pWorldGenMushroomArgs)    delete m_pWorldGenMushroomArgs;
+    if (m_pWorldGenTerrainBuffer)   delete m_pWorldGenTerrainBuffer;
+    if (m_pWorldGenTerrainArgs)     delete m_pWorldGenTerrainArgs;
 
     m_pWorldGenMushroomPSO = nullptr;
+    m_pWorldGenTerrainPSO = nullptr;
     m_pWorldGenCommandSig = nullptr;
     m_pWorldGenMeshParamSet = nullptr;
     m_pWorldGenMeshRootSig = nullptr;
+    m_pWorldGenTerrainParamSet = nullptr;
+    m_pWorldGenTerrainRootSig = nullptr;
     m_pClearCountersPipeline = nullptr;
     m_pGenerateInstancesPipeline = nullptr;
     m_pFinalizeArgsPipeline = nullptr;
@@ -104,6 +112,8 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pCounterBuffer = nullptr;
     m_pWorldGenMushroomBuffer = nullptr;
     m_pWorldGenMushroomArgs = nullptr;
+    m_pWorldGenTerrainBuffer = nullptr;
+    m_pWorldGenTerrainArgs = nullptr;
 }
 
 void ComputeMeshRenderModule::Init(const json& initData)
@@ -235,17 +245,43 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenMushroomArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
     }
 
+    // Terrain instance buffer (RWStructuredBuffer<TerrainChunkInstanceData>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenTerrainBuffer",
+            sizeof(TerrainChunkInstanceData) * MAX_WORLDGEN_TERRAIN_INSTANCES,
+            sizeof(TerrainChunkInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenTerrainBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Terrain indirect args buffer (RWStructuredBuffer<DispatchMeshArguments>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenTerrainArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenTerrainArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
     // --- Compute Root Signature & Parameter Set ---
     // b0: CBV (EICBData)
     // u0: UAV (CounterBuffer - RWByteAddressBuffer)
     // u1: UAV (MushroomInstanceBuffer)
     // u2: UAV (MushroomIndirectArgs)
+    // u3: UAV (TerrainInstanceBuffer)
+    // u4: UAV (TerrainIndirectArgs)
     {
         RootSignatureDesc rootSigDesc;
         rootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
         rootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);       // u0
         rootSigDesc.AddBufferUAVSet(1, ShaderBindStage::Compute, 1);       // u1
         rootSigDesc.AddBufferUAVSet(2, ShaderBindStage::Compute, 1);       // u2
+        rootSigDesc.AddBufferUAVSet(3, ShaderBindStage::Compute, 1);       // u3
+        rootSigDesc.AddBufferUAVSet(4, ShaderBindStage::Compute, 1);       // u4
 
         m_pWorldGenComputeRootSig = RootSignature::CreateRootSignature(L"WorldGenComputeRootSig", rootSigDesc);
 
@@ -255,6 +291,8 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pCounterBuffer, 0);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenMushroomBuffer, 1);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenMushroomArgs, 2);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenTerrainBuffer, 3);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenTerrainArgs, 4);
     }
 
     // --- Compute Pipelines (compiled by Cauldron's built-in shader compiler) ---
@@ -361,7 +399,77 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         d3dDevice->Release();
     }
 
-    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom)");
+    // --- Terrain Mesh Shader Root Signature & PSO ---
+    // b0: CBV (EICBData)
+    // t0: SRV (TerrainInstanceBuffer)
+    {
+        RootSignatureDesc terrainRootSigDesc;
+        terrainRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        terrainRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        terrainRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenTerrainRootSig = RootSignature::CreateRootSignature(L"WorldGenTerrainRootSig", terrainRootSigDesc);
+
+        m_pWorldGenTerrainParamSet = ParameterSet::CreateParameterSet(m_pWorldGenTerrainRootSig);
+        m_pWorldGenTerrainParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenTerrainParamSet->SetBufferSRV(m_pWorldGenTerrainBuffer, 0);
+    }
+
+    // --- Terrain Mesh Shader PSO ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"terrain_worldgen_ms.hlsl", L"ms_6_6", L"TerrainWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile terrain world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"terrain_worldgen_ms.hlsl", L"ps_6_6", L"TerrainWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile terrain world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenTerrainRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        // G-Buffer output: 3 render targets (BaseColor, Normal, Motion)
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());  // BaseColor
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;              // Normal
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;                    // Motion
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenTerrainPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain)");
 }
 
 // ==========================================
@@ -575,6 +683,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pCounterBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenMushroomBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenMushroomArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenTerrainBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenTerrainArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -595,6 +705,7 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
         Barrier uavBarriers[] = {
             Barrier::UAV(m_pCounterBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenMushroomBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenTerrainBuffer->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -611,14 +722,23 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
 
     // UAV Barrier on indirect args + transition to IndirectArgument
     {
-        Barrier uavBarrier = Barrier::UAV(m_pWorldGenMushroomArgs->GetResource());
-        ResourceBarrier(pCmdList, 1, &uavBarrier);
+        Barrier uavBarriers[] = {
+            Barrier::UAV(m_pWorldGenMushroomArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenTerrainArgs->GetResource()),
+        };
+        ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
 
-        Barrier argsTransition = Barrier::Transition(
-            m_pWorldGenMushroomArgs->GetResource(),
-            ResourceState::UnorderedAccess,
-            ResourceState::IndirectArgument);
-        ResourceBarrier(pCmdList, 1, &argsTransition);
+        Barrier argsTransitions[] = {
+            Barrier::Transition(
+                m_pWorldGenMushroomArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenTerrainArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+        };
+        ResourceBarrier(pCmdList, _countof(argsTransitions), argsTransitions);
     }
 
     // --- Pass 3: Render ---
@@ -649,17 +769,32 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
         ID3D12GraphicsCommandList6* cmdList6 = nullptr;
         pCmdList->GetImpl()->DX12CmdList()->QueryInterface(IID_PPV_ARGS(&cmdList6));
 
-        // Bind mesh shader parameters
+        // Allocate CB for mesh shaders
         BufferAddressInfo meshCbInfo = GetDynamicBufferPool()->AllocConstantBuffer(sizeof(cbData), &cbData);
-        m_pWorldGenMeshParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
-        m_pWorldGenMeshParamSet->Bind(pCmdList, nullptr);
 
-        // Mushroom: SetPSO + ExecuteIndirect
-        cmdList6->SetPipelineState(m_pWorldGenMushroomPSO);
+        // --- TERRAIN (render first for Early-Z optimization) ---
+        {
+            m_pWorldGenTerrainParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenTerrainParamSet->Bind(pCmdList, nullptr);
 
-        ID3D12Resource* argsResource = const_cast<ID3D12Resource*>(
-            m_pWorldGenMushroomArgs->GetResource()->GetImpl()->DX12Resource());
-        cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, argsResource, 0, nullptr, 0);
+            cmdList6->SetPipelineState(m_pWorldGenTerrainPSO);
+
+            ID3D12Resource* terrainArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenTerrainArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, terrainArgsResource, 0, nullptr, 0);
+        }
+
+        // --- MUSHROOM (render after terrain) ---
+        {
+            m_pWorldGenMeshParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenMeshParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenMushroomPSO);
+
+            ID3D12Resource* mushroomArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenMushroomArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, mushroomArgsResource, 0, nullptr, 0);
+        }
 
         // (Future phases: more SetPSO + ExecuteIndirect calls here for other geometry types)
 
@@ -674,11 +809,17 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
 
     // Transition indirect args back to UAV for next frame
     {
-        Barrier argsTransition = Barrier::Transition(
-            m_pWorldGenMushroomArgs->GetResource(),
-            ResourceState::IndirectArgument,
-            ResourceState::UnorderedAccess);
-        ResourceBarrier(pCmdList, 1, &argsTransition);
+        Barrier argsTransitions[] = {
+            Barrier::Transition(
+                m_pWorldGenMushroomArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenTerrainArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+        };
+        ResourceBarrier(pCmdList, _countof(argsTransitions), argsTransitions);
     }
 }
 

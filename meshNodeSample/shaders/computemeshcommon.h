@@ -44,13 +44,15 @@
 #define COUNTER_FLOWER     1
 #define COUNTER_BEE        2
 #define COUNTER_BUTTERFLY  3
-#define COUNTER_COUNT      4
+#define COUNTER_TERRAIN    4
+#define COUNTER_COUNT      5
 
 // Maximum world-gen instances per geometry type
 #define MAX_WORLDGEN_MUSHROOM_INSTANCES  8192
 #define MAX_WORLDGEN_FLOWER_INSTANCES    16384
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
+#define MAX_WORLDGEN_TERRAIN_INSTANCES   256
 
 // ==========================================
 // Structures
@@ -106,6 +108,14 @@ struct BeeInstanceData {
     Vec4 Position;      // xyz = world position, w = reserved
 };
 
+// Per-instance data for Terrain Chunk (Phase 6)
+struct TerrainChunkInstanceData {
+    int32_t  ChunkGridPositionX;
+    int32_t  ChunkGridPositionY;
+    int32_t  LevelOfDetail;
+    uint32_t LODTransitionFlags;  // packed bool4: x=(-1,0), y=(0,-1), z=(1,0), w=(0,1)
+};
+
 // D3D12_DISPATCH_MESH_ARGUMENTS structure (must match D3D12 definition)
 struct DispatchMeshArguments {
     uint32_t ThreadGroupCountX;
@@ -154,6 +164,15 @@ struct MushroomInstanceData
 struct BeeInstanceData
 {
     float4 Position;    // xyz = world position, w = reserved
+};
+
+// Per-instance data for Terrain Chunk (Phase 6)
+struct TerrainChunkInstanceData
+{
+    int  ChunkGridPositionX;
+    int  ChunkGridPositionY;
+    int  LevelOfDetail;
+    uint LODTransitionFlags;  // packed bool4: x=(-1,0), y=(0,-1), z=(1,0), w=(0,1)
 };
 
 // D3D12_DISPATCH_MESH_ARGUMENTS

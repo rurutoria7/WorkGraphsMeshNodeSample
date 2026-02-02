@@ -155,10 +155,17 @@ private:
     ID3D12PipelineState*      m_pWorldGenMushroomPSO = nullptr;
     ID3D12CommandSignature*   m_pWorldGenCommandSig = nullptr;
 
+    // Terrain mesh shader pipeline (Phase 6)
+    cauldron::RootSignature*  m_pWorldGenTerrainRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenTerrainParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenTerrainPSO = nullptr;
+
     // GPU Buffers
     cauldron::Buffer* m_pCounterBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenTerrainBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenTerrainArgs = nullptr;
 
     // ==========================================
     // State

@@ -8,7 +8,7 @@
 [numthreads(1, 1, 1)]
 void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
 {
-    // Clear all counter slots
+    // Clear all counter slots (COUNTER_COUNT = 5)
     [unroll]
     for (uint i = 0; i < COUNTER_COUNT; ++i)
     {
@@ -19,4 +19,9 @@ void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
     g_MushroomIndirectArgs[0].ThreadGroupCountX = 0;
     g_MushroomIndirectArgs[0].ThreadGroupCountY = 1;
     g_MushroomIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear terrain indirect args
+    g_TerrainIndirectArgs[0].ThreadGroupCountX = 0;
+    g_TerrainIndirectArgs[0].ThreadGroupCountY = 1;
+    g_TerrainIndirectArgs[0].ThreadGroupCountZ = 1;
 }
