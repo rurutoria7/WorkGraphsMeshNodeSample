@@ -104,15 +104,14 @@ public:
     int32_t DoSampleInit() override
     {
         // Enable FSR 2 upscaling and AA
-        GetFramework()->GetRenderModule("FSR2RenderModule")->EnableModule(true);
-
+                    // GetFramework()->GetRenderModule("FSR2RenderModule")->EnableModule(true);
         return 0;
     }
 
     void DoSampleShutdown() override
     {
         // Shutdown (disable) FSR 2 render module
-        GetFramework()->GetRenderModule("FSR2RenderModule")->EnableModule(false);
+        // GetFramework()->GetRenderModule("FSR2RenderModule")->EnableModule(false);
     }
 };
 
