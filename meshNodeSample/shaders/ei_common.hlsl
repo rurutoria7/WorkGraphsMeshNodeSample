@@ -25,6 +25,8 @@ cbuffer EICBData : register(b0)
     int    ChunkGridOffsetY;
     uint   ChunkGridSizeX;
     uint   ChunkGridSizeY;
+    uint   ColorByLOD;
+    uint   Padding[3];
 }
 
 // ==========================================

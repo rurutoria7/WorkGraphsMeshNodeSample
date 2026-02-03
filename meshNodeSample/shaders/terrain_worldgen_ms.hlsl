@@ -32,6 +32,8 @@ cbuffer EICBData : register(b0)
     int    ChunkGridOffsetY;
     uint   ChunkGridSizeX;
     uint   ChunkGridSizeY;
+    uint   ColorByLOD;
+    uint   Padding[3];
 }
 
 // ==========================================
@@ -294,6 +296,19 @@ void TerrainWorldGenMS(
 // Pixel Shader (G-Buffer Output)
 // ==========================================
 
+// Terrain color based on biome weights
+float3 GetTerrainBiomeColor(float2 worldPos)
+{
+    float3 biome = GetBiomeWeights(worldPos);
+
+    // Biome colors
+    static const float3 mountainColor  = float3(0.45, 0.40, 0.35);  // Grey-brown rock
+    static const float3 woodlandColor  = float3(0.20, 0.35, 0.15);  // Dark green
+    static const float3 grasslandColor = float3(0.40, 0.50, 0.20);  // Yellow-green
+
+    return mountainColor * biome.x + woodlandColor * biome.y + grasslandColor * biome.z;
+}
+
 DeferredPixelShaderOutput TerrainWorldGenPS(TerrainVertexOutput input)
 {
     DeferredPixelShaderOutput output;
@@ -301,9 +316,16 @@ DeferredPixelShaderOutput TerrainWorldGenPS(TerrainVertexOutput input)
     output.normal = float4(normalize(input.normal), 1);
     output.motion = input.clipSpaceMotion;
 
-    // LOD visualization: use LOD color directly for profiling
-    output.baseColor.rgb = GetLODColor(input.levelOfDetail);
-    output.baseColor.a   = 1.0;
+    // Color selection: LOD visualization or biome-based terrain color
+    if (ColorByLOD)
+    {
+        output.baseColor.rgb = GetLODColor(input.levelOfDetail);
+    }
+    else
+    {
+        output.baseColor.rgb = GetTerrainBiomeColor(input.worldSpacePosition.xz);
+    }
+    output.baseColor.a = 1.0;
 
     return output;
 }

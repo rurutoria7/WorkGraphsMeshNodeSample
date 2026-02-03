@@ -86,6 +86,8 @@ struct EICBData {
     int32_t  ChunkGridOffsetY;
     uint32_t ChunkGridSizeX;
     uint32_t ChunkGridSizeY;
+    uint32_t ColorByLOD;
+    uint32_t Padding[3];  // Align to 16 bytes
 };
 
 // Per-instance data for Cube (Milestone 1.A)

@@ -191,6 +191,7 @@ private:
     bool     m_RenderFlower = true;
     bool     m_RenderMushroom = true;
     bool     m_RenderBee = true;
+    bool     m_ColorByLOD = false;       // Debug: visualize LOD levels with color
     uint32_t m_InstanceCount = 64;
     uint32_t m_Time = 0;
     uint32_t m_PreviousTime = 0;

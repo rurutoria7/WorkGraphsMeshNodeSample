@@ -21,6 +21,8 @@ cbuffer EICBData : register(b0)
     int    ChunkGridOffsetY;
     uint   ChunkGridSizeX;
     uint   ChunkGridSizeY;
+    uint   ColorByLOD;
+    uint   Padding[3];
 }
 
 // Include utils.hlsl for Random/CombineSeed functions (must match original)
@@ -354,10 +356,17 @@ void MushroomWorldGenMS(
 
             MushroomVertex vertex;
 
-            // LOD visualization: calculate LOD from distance to camera
-            float distToCamera = length(GetCameraPositionLocal() - patchCenter);
-            int lod = CalculateLODFromDistance(distToCamera);
-            vertex.color.rgb = GetLODColor(lod);
+            // Color selection: LOD visualization or original mushroom color
+            if (ColorByLOD)
+            {
+                float distToCamera = length(GetCameraPositionLocal() - patchCenter);
+                int lod = CalculateLODFromDistance(distToCamera);
+                vertex.color.rgb = GetLODColor(lod);
+            }
+            else
+            {
+                vertex.color.rgb = isHat ? shroomTypes[shroomType].hatColor : shroomTypes[shroomType].stemColor;
+            }
 
             vertex.objectSpacePosition = scale * pos + distance * offset;
 

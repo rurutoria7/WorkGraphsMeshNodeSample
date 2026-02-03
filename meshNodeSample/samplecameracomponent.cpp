@@ -32,7 +32,7 @@ using namespace cauldron;
 // Camera presets - adjust positions as needed
 const CameraPreset g_CameraPresets[NUM_CAMERA_PRESETS] = {
     {"Overview",       Vec4(-32.69f, 400.0f, 62.68f, 0.f), 1.482f, 0.560f},
-    {"Bird's Eye",     Vec4(0.0f, 150.0f, 0.0f, 0.f), 0.0f, -1.2f},
+    {"View 2",         Vec4(74.68f, 17.76f, 180.09f, 0.f), 2.944f, 0.0f},
     {"Mushroom Close", Vec4(50.0f, 5.0f, 50.0f, 0.f), 0.785f, 0.0f},
     {"Terrain View",   Vec4(-100.0f, 80.0f, 100.0f, 0.f), -0.785f, -0.3f},
     {"View 5",         Vec4(200.0f, 30.0f, -50.0f, 0.f), 1.57f, 0.0f},

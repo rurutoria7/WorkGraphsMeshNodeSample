@@ -205,6 +205,7 @@ void ComputeMeshRenderModule::Init(const json& initData)
     UISection uiSection = {};
     uiSection.SectionName = "Compute Mesh Renderer";
     uiSection.AddCheckBox("World-Gen Mode", &m_UseWorldGen);
+    uiSection.AddCheckBox("Color By LOD", &m_ColorByLOD);
     uiSection.AddCheckBox("Render Cubes", &m_RenderCube);
     uiSection.AddCheckBox("Render Flowers", &m_RenderFlower);
     uiSection.AddCheckBox("Render Mushrooms", &m_RenderMushroom);
@@ -676,6 +677,7 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
     cbData.ChunkGridOffsetY = chunkOffsetY;
     cbData.ChunkGridSizeX   = chunkSizeX;
     cbData.ChunkGridSizeY   = chunkSizeY;
+    cbData.ColorByLOD       = m_ColorByLOD ? 1 : 0;
 
     // Compute total number of tiles to dispatch
     uint32_t numTilesX = chunkSizeX * s_TilesPerChunk;
