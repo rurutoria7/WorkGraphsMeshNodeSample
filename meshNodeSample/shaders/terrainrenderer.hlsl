@@ -26,6 +26,7 @@ struct TransformedVertex {
     float3 worldSpacePosition : NORMAL0;
     float3 normal : NORMAL1;
     float2 clipSpaceMotion : TEXCOORD0;
+    nointerpolation int levelOfDetail : TEXCOORD1;  // LOD for visualization
 };
 
 uint3 GetPrimitive(uint index, in uint primitivesPerRow)
@@ -132,6 +133,7 @@ void TerrainMeshShader(
 
         vertex.normal             = GetTerrainNormal(worldSpacePosition.xz);
         vertex.worldSpacePosition = worldSpacePosition;
+        vertex.levelOfDetail      = levelOfDetail;  // Pass LOD to pixel shader
         ComputeClipSpacePositionAndMotion(vertex, worldSpacePosition);
 
         verts[gtid] = vertex;
@@ -149,14 +151,8 @@ DeferredPixelShaderOutput TerrainPixelShader(TransformedVertex input)
     output.normal = float4(normalize(input.normal), 1);
     output.motion = input.clipSpaceMotion;
 
-    const float3 biomeWeights = GetBiomeWeights(input.worldSpacePosition.xz);
-    const float  biomeFactor  = lerp(1.0, 0.75, biomeWeights.y);
-
-    const float3 grassColor = pow(float3(0.41, 0.44, 0.29) * 2, 2.2) * 0.65 * biomeFactor *
-                              (0.75 + 0.25 * PerlinNoise2D(0.25 * input.worldSpacePosition.xz));
-    const float3 rockColor = float3(0.24, 0.24, 0.24);
-
-    output.baseColor.rgb = lerp(grassColor, rockColor, biomeWeights.x);
+    // LOD visualization: use LOD color directly for profiling
+    output.baseColor.rgb = GetLODColor(input.levelOfDetail);
     output.baseColor.a   = 1.0;
 
     return output;

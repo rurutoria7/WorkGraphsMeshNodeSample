@@ -247,11 +247,11 @@ void MushroomMeshShader(
             }
 
             InsectVertex vertex;
-            vertex.color.rgb = isHat ? shroomTypes[shroomType].hatColor : shroomTypes[shroomType].stemColor;
-            if (!isHat && ring == 0) {
-                vertex.color.xyz *= .1;
-            }
-            vertex.color.rgb *= 3.5;
+
+            // LOD visualization: calculate LOD from distance to camera
+            float distToCamera = length(GetCameraPosition() - patchCenter);
+            int lod = CalculateLODFromDistance(distToCamera);
+            vertex.color.rgb = GetLODColor(lod);
 
             vertex.objectSpacePosition = scale * pos + distance * offset;
 

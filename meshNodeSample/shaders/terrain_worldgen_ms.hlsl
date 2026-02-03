@@ -87,7 +87,23 @@ struct TerrainVertexOutput
     float3 worldSpacePosition : POSITION0;
     float3 normal : NORMAL0;
     float2 clipSpaceMotion : TEXCOORD0;
+    nointerpolation int levelOfDetail : TEXCOORD1;  // LOD for visualization
 };
+
+// ==========================================
+// LOD Visualization Colors
+// ==========================================
+
+float3 GetLODColor(int lod)
+{
+    static const float3 lodColors[4] = {
+        float3(0.0, 1.0, 0.0),  // LOD 0: Green
+        float3(1.0, 1.0, 0.0),  // LOD 1: Yellow
+        float3(1.0, 0.5, 0.0),  // LOD 2: Orange
+        float3(1.0, 0.0, 0.0)   // LOD 3: Red
+    };
+    return lodColors[clamp(lod, 0, 3)];
+}
 
 // G-Buffer output for deferred rendering
 struct DeferredPixelShaderOutput
@@ -261,6 +277,7 @@ void TerrainWorldGenMS(
 
         vertex.normal = GetTerrainNormal(worldSpacePosition.xz);
         vertex.worldSpacePosition = worldSpacePosition;
+        vertex.levelOfDetail = levelOfDetail;  // Pass LOD to pixel shader
         ComputeClipSpacePositionAndMotionLocal(vertex, worldSpacePosition);
 
         verts[gtid] = vertex;
@@ -284,14 +301,8 @@ DeferredPixelShaderOutput TerrainWorldGenPS(TerrainVertexOutput input)
     output.normal = float4(normalize(input.normal), 1);
     output.motion = input.clipSpaceMotion;
 
-    const float3 biomeWeights = GetBiomeWeights(input.worldSpacePosition.xz);
-    const float  biomeFactor  = lerp(1.0, 0.75, biomeWeights.y);
-
-    const float3 grassColor = pow(float3(0.41, 0.44, 0.29) * 2, 2.2) * 0.65 * biomeFactor *
-                              (0.75 + 0.25 * PerlinNoise2D(0.25 * input.worldSpacePosition.xz));
-    const float3 rockColor = float3(0.24, 0.24, 0.24);
-
-    output.baseColor.rgb = lerp(grassColor, rockColor, biomeWeights.x);
+    // LOD visualization: use LOD color directly for profiling
+    output.baseColor.rgb = GetLODColor(input.levelOfDetail);
     output.baseColor.a   = 1.0;
 
     return output;

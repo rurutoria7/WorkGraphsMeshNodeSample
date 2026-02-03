@@ -129,6 +129,29 @@ struct DeferredPixelShaderOutput
 };
 
 // ==========================================
+// LOD Visualization Colors
+// ==========================================
+
+// World grid sizes (must match common.hlsl)
+static const float chunkSize = 256.0;
+
+float3 GetLODColor(int lod)
+{
+    static const float3 lodColors[4] = {
+        float3(0.0, 1.0, 0.0),  // LOD 0: Green
+        float3(1.0, 1.0, 0.0),  // LOD 1: Yellow
+        float3(1.0, 0.5, 0.0),  // LOD 2: Orange
+        float3(1.0, 0.0, 0.0)   // LOD 3: Red
+    };
+    return lodColors[clamp(lod, 0, 3)];
+}
+
+int CalculateLODFromDistance(float distanceToCamera)
+{
+    return clamp(int(distanceToCamera / (3 * chunkSize)), 0, 3);
+}
+
+// ==========================================
 // Utility Functions
 // ==========================================
 
@@ -330,11 +353,11 @@ void MushroomWorldGenMS(
             }
 
             MushroomVertex vertex;
-            vertex.color.rgb = isHat ? shroomTypes[shroomType].hatColor : shroomTypes[shroomType].stemColor;
-            if (!isHat && ring == 0) {
-                vertex.color.xyz *= .1;
-            }
-            vertex.color.rgb *= 3.5;
+
+            // LOD visualization: calculate LOD from distance to camera
+            float distToCamera = length(GetCameraPositionLocal() - patchCenter);
+            int lod = CalculateLODFromDistance(distToCamera);
+            vertex.color.rgb = GetLODColor(lod);
 
             vertex.objectSpacePosition = scale * pos + distance * offset;
 

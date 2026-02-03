@@ -222,6 +222,30 @@ struct DeferredPixelShaderOutput {
 };
 
 // ======================================================
+// LOD visualization colors for profiling
+// LOD 0: Green (highest detail)
+// LOD 1: Yellow
+// LOD 2: Orange
+// LOD 3: Red (lowest detail)
+
+float3 GetLODColor(int lod)
+{
+    static const float3 lodColors[4] = {
+        float3(0.0, 1.0, 0.0),  // LOD 0: Green
+        float3(1.0, 1.0, 0.0),  // LOD 1: Yellow
+        float3(1.0, 0.5, 0.0),  // LOD 2: Orange
+        float3(1.0, 0.0, 0.0)   // LOD 3: Red
+    };
+    return lodColors[clamp(lod, 0, 3)];
+}
+
+// Calculate LOD from distance (for objects without explicit LOD)
+int CalculateLODFromDistance(float distanceToCamera)
+{
+    return clamp(int(distanceToCamera / (3 * chunkSize)), 0, 3);
+}
+
+// ======================================================
 // Common functions for accessing data in constant buffer
 
 float GetTimeOfDay()
