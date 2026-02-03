@@ -6,89 +6,10 @@
 
 ## 目录
 
-1. [概述](#1-概述)
-2. [架构对比](#2-架构对比)
 3. [核心概念](#3-核心概念)
 4. [整合步骤](#4-整合步骤)
 5. [完整示例](#5-完整示例)
 6. [常见问题](#6-常见问题)
-
----
-
-## 1. 概述
-
-### 1.1 什么是 Work Graph Mesh Node？
-
-Work Graph 1.1 引入了 **Mesh Node**，允许 Work Graph 中的节点直接输出网格几何体进行光栅化。这与传统的 `DispatchMesh()` 调用不同，Mesh Node 由 GPU 的 Work Graph 调度器自动管理。
-
-**传统 Mesh Shader 流程**:
-```
-CPU: DispatchMesh(ThreadGroupCount, 1, 1)
-  ↓
-GPU: Mesh Shader 执行
-  ↓
-GPU: Pixel Shader + 光栅化
-```
-
-**Work Graph Mesh Node 流程**:
-```
-CPU: DispatchGraph(inputRecords)
-  ↓
-GPU: Entry Node (Compute/Coalescing)
-  ↓ 输出 Record
-GPU: Mesh Node (自动调度)
-  ↓
-GPU: Pixel Shader + 光栅化
-```
-
-### 1.2 适用场景
-
-- **程序化生成**：树木、植被、岩石等需要递归生成的几何体
-- **GPU 驱动渲染**：剔除后直接渲染，无需 CPU 回读
-- **动态 LOD**：根据视距动态调整几何细节
-
----
-
-## 2. 架构对比
-
-### 2.1 独立 Mesh Shader vs Work Graph Mesh Node
-
-| 特性 | 独立 Mesh Shader | Work Graph Mesh Node |
-|------|-----------------|----------------------|
-| 调用方式 | `DispatchMesh()` | `DispatchGraph()` |
-| 调度控制 | CPU 控制 | GPU 自动调度 |
-| 数据传递 | 根常量/SRV | Work Graph Record |
-| 递归支持 | 不支持 | 支持 |
-| 编译目标 | `ms_6_5` | `lib_6_9` |
-| 根签名 | PSO 内置 | State Object 全局 |
-
-### 2.2 项目中的实现对比
-
-**独立实现** (`meshlet_renderer/MeshletMS.hlsl`):
-```hlsl
-[NumThreads(128, 1, 1)]
-[OutputTopology("triangle")]
-void main(uint gtid : SV_GroupThreadID, uint gid : SV_GroupID, ...)
-{
-    // 直接从 SRV 读取 Meshlet 数据
-    Meshlet m = Meshlets[gid];
-    // ...
-}
-```
-
-**Work Graph 实现** (`ivySample/shaders/ivystemrenderer.hlsl`):
-```hlsl
-[Shader("node")]
-[NodeLaunch("mesh")]
-[NodeId("DrawIvyStem", 0)]
-void IvyStemMeshShader(
-    DispatchNodeInputRecord<DrawIvyStemRecord> inputRecord, ...)
-{
-    // 从 Record 读取变换数据
-    float4x4 transform = ToFloat4x4(inputRecord.Get().transform[groupIndex]);
-    // ...
-}
-```
 
 ---
 
@@ -545,75 +466,6 @@ void MyRenderModule::Execute(double deltaTime, CommandList* pCmdList)
 }
 ```
 
----
-
-## 5. 完整示例
-
-### 5.1 文件结构
-
-```
-ivySample/
-├── shaders/
-│   ├── common.hlsl              # 共享记录定义
-│   ├── ivycommon.h              # C++/HLSL 共享结构
-│   ├── ivy.hlsl                 # Entry/Coalescing 节点
-│   ├── ivystemrenderer.hlsl     # Mesh Node (茎秆)
-│   └── ivyleafrenderer.hlsl     # Mesh Node (叶片)
-├── ivyrendermodule.h
-└── ivyrendermodule.cpp
-```
-
-### 5.2 关键代码位置
-
-| 功能 | 文件 | 行号 |
-|------|------|------|
-| Record 定义 | `common.hlsl` | 39-62 |
-| Mesh Node 实现 | `ivystemrenderer.hlsl` | 42-126 |
-| 入口节点 | `ivy.hlsl` | ~39-250 |
-| 状态对象创建 | `ivyrendermodule.cpp` | 396-534 |
-| Mesh Node 注册 | `ivyrendermodule.cpp` | 484-518 |
-| 后备内存分配 | `ivyrendermodule.cpp` | 558-584 |
-| 执行代码 | `ivyrendermodule.cpp` | 175-329 |
-
-### 5.3 记录流动示例
-
-```
-CPU DispatchGraph
-    │
-    ├─► IvyBranchRecord / IvyAreaRecord
-    │         │
-    ▼         ▼
-  IvyBranch (Coalescing)  ◄──────┐
-    │                             │ 递归
-    ├──► DrawIvyStemRecord ──────┼──► IvyBranchRecord
-    │         │                   │
-    │         ▼                   │
-    │    DrawIvyStem (Mesh Node)  │
-    │         │                   │
-    │         ▼                   │
-    │    光栅化输出               │
-    │                             │
-    └──► DrawIvyLeafRecord        │
-              │                   │
-              ▼                   │
-         DrawIvyLeaf (Mesh Node)  │
-              │                   │
-              ▼                   │
-         光栅化输出              ─┘
-```
-
----
-
-## 6. 常见问题
-
-### Q1: 编译目标是什么？
-
-| 着色器类型 | 编译目标 |
-|-----------|---------|
-| Mesh Shader (Work Graph Node) | `lib_6_9` |
-| Pixel Shader | `ps_6_9` |
-| Entry/Coalescing Node | `lib_6_9` |
-
 ### Q2: 最大输出限制是多少？
 
 | 限制 | 值 |
@@ -631,30 +483,3 @@ Mesh Node 需要预先分配渲染目标资源。调用此函数告诉驱动最�
 ```cpp
 workGraphProps->SetMaximumInputRecords(workGraphIndex, maxRecords, numEntryPoints);
 ```
-
-### Q4: 如何调试 Mesh Node？
-
-1. **PIX 捕获**：使用 PIX 捕获帧，查看 Work Graph 执行
-2. **Meshlet 颜色**：在 Pixel Shader 中按 GroupId 着色
-3. **验证输出**：使用 `SetMeshOutputCounts(0, 0)` 禁用输出进行隔离测试
-
-### Q5: 性能优化建议
-
-1. **批量处理**：每个 Record 包含多个实例（如 32 个）
-2. **Coalescing**：使用 Coalescing 节点减少 Record 数量
-3. **合理的网格大小**：每个 Mesh Node 输出 64-128 个三角形
-4. **避免过深递归**：限制 Work Graph 递归深度
-
----
-
-## 附录: 相关文件清单
-
-| 文件 | 用途 |
-|------|------|
-| `ivystemrenderer.hlsl` | Mesh Node 参考实现 |
-| `ivyleafrenderer.hlsl` | Mesh Node 参考实现 |
-| `ivy.hlsl` | Coalescing 节点参考 |
-| `common.hlsl` | Record 定义参考 |
-| `ivyrendermodule.cpp` | C++ 初始化参考 |
-| `MeshletRenderer.cpp` | 独立 Mesh Shader 参考 |
-| `MeshletMS.hlsl` | 独立 Mesh Shader 参考 |
