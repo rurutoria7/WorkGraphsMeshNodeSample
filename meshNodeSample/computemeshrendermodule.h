@@ -192,9 +192,28 @@ private:
     bool     m_RenderMushroom = true;
     bool     m_RenderBee = true;
     bool     m_ColorByLOD = false;       // Debug: visualize LOD levels with color
+    bool     m_ShowPipelineStats = false;  // Log EI pipeline statistics to console
     uint32_t m_InstanceCount = 64;
     uint32_t m_Time = 0;
     uint32_t m_PreviousTime = 0;
     float    m_WindStrength = 0.5f;
     float    m_WindDirection = 45.0f;     // degrees
+
+    // ==========================================
+    // EI Pipeline Statistics
+    // ==========================================
+    void InitStatsReadback();
+    void UpdateStats(uint32_t dispatchTilesX, uint32_t dispatchTilesY);
+    void RenderStatsUI();
+
+    // Readback buffer for counter values (triple-buffered for async readback)
+    static const uint32_t  s_NumReadbackFrames = 3;
+    ID3D12Resource*        m_pCounterReadbackBuffer = nullptr;
+    uint32_t               m_CurrentReadbackFrame = 0;
+    uint64_t               m_ReadbackFenceValues[s_NumReadbackFrames] = {};
+
+    // Current frame statistics
+    EIPipelineStats        m_Stats = {};
+    EIPipelineStats        m_StatsHistory[60] = {};  // Rolling history for averaging
+    uint32_t               m_StatsHistoryIndex = 0;
 };

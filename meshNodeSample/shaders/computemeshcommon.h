@@ -134,6 +134,54 @@ struct DispatchMeshArguments {
     uint32_t ThreadGroupCountZ;
 };
 
+// ==========================================
+// EI Pipeline Statistics (C++ only)
+// ==========================================
+
+// Buffer size constants for memory analysis
+static const uint32_t BUFFER_SIZE_COUNTER        = COUNTER_COUNT * sizeof(uint32_t);          // 24 bytes
+static const uint32_t BUFFER_SIZE_MUSHROOM_INST  = sizeof(MushroomInstanceData) * MAX_WORLDGEN_MUSHROOM_INSTANCES;   // 128 KB
+static const uint32_t BUFFER_SIZE_MUSHROOM_ARGS  = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_TERRAIN_TILE   = sizeof(TerrainTileInstanceData) * MAX_WORLDGEN_TERRAIN_TILES;     // 512 KB
+static const uint32_t BUFFER_SIZE_TERRAIN_ARGS   = sizeof(DispatchMeshArguments);             // 12 bytes
+
+// Total allocated buffer size
+static const uint32_t BUFFER_SIZE_TOTAL = BUFFER_SIZE_COUNTER +
+                                          BUFFER_SIZE_MUSHROOM_INST +
+                                          BUFFER_SIZE_MUSHROOM_ARGS +
+                                          BUFFER_SIZE_TERRAIN_TILE +
+                                          BUFFER_SIZE_TERRAIN_ARGS;
+
+// Per-frame statistics collected from GPU counters
+struct EIPipelineStats {
+    // Instance counts (from counter buffer)
+    uint32_t MushroomCount;
+    uint32_t TerrainTileCount;
+
+    // Dispatch dimensions
+    uint32_t DispatchTilesX;
+    uint32_t DispatchTilesY;
+
+    // Computed memory usage (bytes)
+    uint32_t MushroomBufferUsed;    // MushroomCount * sizeof(MushroomInstanceData)
+    uint32_t TerrainBufferUsed;     // TerrainTileCount * sizeof(TerrainTileInstanceData)
+    uint32_t TotalBufferUsed;       // Sum of all used buffer space
+
+    // VRAM throughput estimates (bytes per frame)
+    uint32_t Pass0WriteBytes;       // ClearCountersCS writes
+    uint32_t Pass1ReadBytes;        // GenerateInstancesCS reads
+    uint32_t Pass1WriteBytes;       // GenerateInstancesCS writes
+    uint32_t Pass2ReadBytes;        // FinalizeArgsCS reads
+    uint32_t Pass2WriteBytes;       // FinalizeArgsCS writes
+    uint32_t Pass3ReadBytes;        // Mesh shader reads
+    uint32_t TotalReadBytes;
+    uint32_t TotalWriteBytes;
+
+    // Utilization percentages
+    float MushroomBufferUtilization;  // MushroomCount / MAX_WORLDGEN_MUSHROOM_INSTANCES * 100
+    float TerrainBufferUtilization;   // TerrainTileCount / MAX_WORLDGEN_TERRAIN_TILES * 100
+};
+
 #else  // HLSL
 
 // Constant buffer for compute mesh rendering (simple grid mode)

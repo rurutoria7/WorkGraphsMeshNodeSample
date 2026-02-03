@@ -33,7 +33,6 @@
 #include "render/dx12/rootsignature_dx12.h"
 
 #include "shadercompiler.h"
-#include "imgui.h"
 
 #include "shaders/shadingcommon.h"
 
@@ -99,6 +98,9 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenTerrainBuffer)   delete m_pWorldGenTerrainBuffer;
     if (m_pWorldGenTerrainArgs)     delete m_pWorldGenTerrainArgs;
 
+    // Stats readback buffer cleanup
+    if (m_pCounterReadbackBuffer) m_pCounterReadbackBuffer->Release();
+
     // Shading pipeline cleanup
     if (m_pShadingPipeline)       delete m_pShadingPipeline;
     if (m_pShadingParameterSet)   delete m_pShadingParameterSet;
@@ -121,6 +123,8 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenMushroomArgs = nullptr;
     m_pWorldGenTerrainBuffer = nullptr;
     m_pWorldGenTerrainArgs = nullptr;
+
+    m_pCounterReadbackBuffer = nullptr;
 
     m_pShadingPipeline = nullptr;
     m_pShadingParameterSet = nullptr;
@@ -200,18 +204,29 @@ void ComputeMeshRenderModule::Init(const json& initData)
     // ==========================================
     InitWorldGenPipeline();
     InitShadingPipeline();
+    InitStatsReadback();
 
     // UI
     UISection uiSection = {};
     uiSection.SectionName = "Compute Mesh Renderer";
     uiSection.AddCheckBox("World-Gen Mode", &m_UseWorldGen);
     uiSection.AddCheckBox("Color By LOD", &m_ColorByLOD);
+    uiSection.AddCheckBox("Log Pipeline Stats", &m_ShowPipelineStats);
     uiSection.AddCheckBox("Render Cubes", &m_RenderCube);
     uiSection.AddCheckBox("Render Flowers", &m_RenderFlower);
     uiSection.AddCheckBox("Render Mushrooms", &m_RenderMushroom);
     uiSection.AddCheckBox("Render Bees", &m_RenderBee);
     uiSection.AddIntSlider("Instance Count", reinterpret_cast<int32_t*>(&m_InstanceCount), 1, 256);
     GetUIManager()->RegisterUIElements(uiSection);
+
+    // Log buffer allocation info at startup
+    Log::Write(LOGLEVEL_INFO, L"[EI Pipeline] Buffer Allocation:");
+    Log::Write(LOGLEVEL_INFO, L"  Counter Buffer:     %u bytes", BUFFER_SIZE_COUNTER);
+    Log::Write(LOGLEVEL_INFO, L"  Mushroom Buffer:    %.2f KB (%u max instances)",
+        BUFFER_SIZE_MUSHROOM_INST / 1024.0f, MAX_WORLDGEN_MUSHROOM_INSTANCES);
+    Log::Write(LOGLEVEL_INFO, L"  Terrain Buffer:     %.2f KB (%u max tiles)",
+        BUFFER_SIZE_TERRAIN_TILE / 1024.0f, MAX_WORLDGEN_TERRAIN_TILES);
+    Log::Write(LOGLEVEL_INFO, L"  Total Allocated:    %.2f KB", BUFFER_SIZE_TOTAL / 1024.0f);
 
     SetModuleReady(true);
     Log::Write(LOGLEVEL_INFO, L"ComputeMeshRenderModule initialized (Simple + World-Gen)");
@@ -740,6 +755,37 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
         Dispatch(pCmdList, 1, 1, 1);
     }
 
+    // Copy counter buffer to readback buffer for statistics (async)
+    if (m_pCounterReadbackBuffer && m_ShowPipelineStats)
+    {
+        // Transition counter buffer to copy source
+        Barrier copyBarrier = Barrier::Transition(
+            m_pCounterBuffer->GetResource(),
+            ResourceState::UnorderedAccess,
+            ResourceState::CopySource);
+        ResourceBarrier(pCmdList, 1, &copyBarrier);
+
+        // Copy to readback buffer
+        const uint32_t readbackOffset = m_CurrentReadbackFrame * COUNTER_COUNT * sizeof(uint32_t);
+        ID3D12GraphicsCommandList* cmdList = pCmdList->GetImpl()->DX12CmdList();
+        cmdList->CopyBufferRegion(
+            m_pCounterReadbackBuffer,
+            readbackOffset,
+            const_cast<ID3D12Resource*>(m_pCounterBuffer->GetResource()->GetImpl()->DX12Resource()),
+            0,
+            COUNTER_COUNT * sizeof(uint32_t));
+
+        // Transition back to UAV
+        copyBarrier = Barrier::Transition(
+            m_pCounterBuffer->GetResource(),
+            ResourceState::CopySource,
+            ResourceState::UnorderedAccess);
+        ResourceBarrier(pCmdList, 1, &copyBarrier);
+
+        // Advance readback frame index
+        m_CurrentReadbackFrame = (m_CurrentReadbackFrame + 1) % s_NumReadbackFrames;
+    }
+
     // UAV Barrier on indirect args + transition to IndirectArgument
     {
         Barrier uavBarriers[] = {
@@ -855,6 +901,9 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
         };
         ResourceBarrier(pCmdList, _countof(argsTransitions), argsTransitions);
     }
+
+    // Update statistics from readback buffer (reads previous frame's data)
+    UpdateStats(numTilesX, numTilesY);
 }
 
 // ==========================================
@@ -1218,4 +1267,162 @@ void ComputeMeshRenderModule::ExecuteShading(cauldron::CommandList* pCmdList, ui
         ResourceState::UnorderedAccess,
         ResourceState::NonPixelShaderResource | ResourceState::PixelShaderResource);
     ResourceBarrier(pCmdList, 1, &outputBarrier);
+}
+
+// ==========================================
+// EI Pipeline Statistics
+// ==========================================
+
+void ComputeMeshRenderModule::InitStatsReadback()
+{
+    // Create readback buffer for counter values (triple-buffered)
+    // Each frame needs space for COUNTER_COUNT uint32_t values
+    const uint32_t readbackSize = COUNTER_COUNT * sizeof(uint32_t) * s_NumReadbackFrames;
+
+    ID3D12Device* d3dDevice = GetDevice()->GetImpl()->DX12Device();
+
+    D3D12_HEAP_PROPERTIES heapProps = {};
+    heapProps.Type = D3D12_HEAP_TYPE_READBACK;
+    heapProps.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+    heapProps.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+
+    D3D12_RESOURCE_DESC bufferDesc = {};
+    bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bufferDesc.Width = readbackSize;
+    bufferDesc.Height = 1;
+    bufferDesc.DepthOrArraySize = 1;
+    bufferDesc.MipLevels = 1;
+    bufferDesc.Format = DXGI_FORMAT_UNKNOWN;
+    bufferDesc.SampleDesc.Count = 1;
+    bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    bufferDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+    HRESULT hr = d3dDevice->CreateCommittedResource(
+        &heapProps,
+        D3D12_HEAP_FLAG_NONE,
+        &bufferDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr,
+        IID_PPV_ARGS(&m_pCounterReadbackBuffer));
+
+    CauldronAssert(ASSERT_WARNING, SUCCEEDED(hr), L"Failed to create counter readback buffer");
+
+    // Initialize stats
+    memset(&m_Stats, 0, sizeof(m_Stats));
+    memset(m_StatsHistory, 0, sizeof(m_StatsHistory));
+    m_StatsHistoryIndex = 0;
+    m_CurrentReadbackFrame = 0;
+
+    Log::Write(LOGLEVEL_INFO, L"EI Pipeline statistics readback initialized");
+}
+
+void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t dispatchTilesY)
+{
+    if (!m_pCounterReadbackBuffer || !m_ShowPipelineStats)
+        return;
+
+    // Read counter values from the previous frame's readback
+    const uint32_t readbackOffset = ((m_CurrentReadbackFrame + s_NumReadbackFrames - 2) % s_NumReadbackFrames)
+                                     * COUNTER_COUNT * sizeof(uint32_t);
+
+    uint32_t counterValues[COUNTER_COUNT] = {};
+
+    // Map readback buffer
+    D3D12_RANGE readRange = { readbackOffset, readbackOffset + COUNTER_COUNT * sizeof(uint32_t) };
+    void* pMappedData = nullptr;
+    HRESULT hr = m_pCounterReadbackBuffer->Map(0, &readRange, &pMappedData);
+
+    if (SUCCEEDED(hr) && pMappedData)
+    {
+        memcpy(counterValues, static_cast<uint8_t*>(pMappedData) + readbackOffset, COUNTER_COUNT * sizeof(uint32_t));
+
+        D3D12_RANGE writeRange = { 0, 0 };  // We didn't write anything
+        m_pCounterReadbackBuffer->Unmap(0, &writeRange);
+    }
+
+    // Populate stats structure
+    m_Stats.MushroomCount = counterValues[COUNTER_MUSHROOM];
+    m_Stats.TerrainTileCount = counterValues[COUNTER_TERRAIN_TILE];
+    m_Stats.DispatchTilesX = dispatchTilesX;
+    m_Stats.DispatchTilesY = dispatchTilesY;
+
+    // Compute memory usage
+    m_Stats.MushroomBufferUsed = m_Stats.MushroomCount * sizeof(MushroomInstanceData);
+    m_Stats.TerrainBufferUsed = m_Stats.TerrainTileCount * sizeof(TerrainTileInstanceData);
+    m_Stats.TotalBufferUsed = BUFFER_SIZE_COUNTER +
+                              m_Stats.MushroomBufferUsed +
+                              BUFFER_SIZE_MUSHROOM_ARGS +
+                              m_Stats.TerrainBufferUsed +
+                              BUFFER_SIZE_TERRAIN_ARGS;
+
+    // Compute VRAM throughput estimates
+    // Pass 0: ClearCountersCS
+    m_Stats.Pass0WriteBytes = COUNTER_COUNT * sizeof(uint32_t) +   // counters
+                              sizeof(DispatchMeshArguments) +       // mushroom args
+                              sizeof(DispatchMeshArguments);        // terrain args
+
+    // Pass 1: GenerateInstancesCS
+    // Read: CB data (broadcast), ~272 bytes effectively constant
+    // Write: instance data + atomic counter updates
+    m_Stats.Pass1ReadBytes = sizeof(EICBData);  // CB data (broadcast to all threads)
+    m_Stats.Pass1WriteBytes = m_Stats.MushroomBufferUsed +
+                              m_Stats.TerrainBufferUsed +
+                              (m_Stats.MushroomCount + m_Stats.TerrainTileCount) * sizeof(uint32_t); // atomic ops
+
+    // Pass 2: FinalizeArgsCS
+    m_Stats.Pass2ReadBytes = 2 * sizeof(uint32_t);   // Read mushroom + terrain counters
+    m_Stats.Pass2WriteBytes = 2 * sizeof(uint32_t);  // Write ThreadGroupCountX for both args
+
+    // Pass 3: Mesh Shader Render
+    m_Stats.Pass3ReadBytes = m_Stats.MushroomBufferUsed +
+                             m_Stats.TerrainBufferUsed +
+                             sizeof(EICBData);  // CB data
+
+    // Totals
+    m_Stats.TotalReadBytes = m_Stats.Pass1ReadBytes +
+                             m_Stats.Pass2ReadBytes +
+                             m_Stats.Pass3ReadBytes;
+    m_Stats.TotalWriteBytes = m_Stats.Pass0WriteBytes +
+                              m_Stats.Pass1WriteBytes +
+                              m_Stats.Pass2WriteBytes;
+
+    // Utilization percentages
+    m_Stats.MushroomBufferUtilization = (m_Stats.MushroomCount * 100.0f) / MAX_WORLDGEN_MUSHROOM_INSTANCES;
+    m_Stats.TerrainBufferUtilization = (m_Stats.TerrainTileCount * 100.0f) / MAX_WORLDGEN_TERRAIN_TILES;
+
+    // Store in history
+    m_StatsHistory[m_StatsHistoryIndex] = m_Stats;
+    m_StatsHistoryIndex = (m_StatsHistoryIndex + 1) % 60;
+
+    // Log stats periodically
+    RenderStatsUI();
+}
+
+void ComputeMeshRenderModule::RenderStatsUI()
+{
+    // Note: ImGui direct calls are not supported in Cauldron's Execute().
+    // Statistics are logged periodically instead of rendered in a window.
+    // Use m_Stats to access current frame statistics programmatically.
+
+    if (!m_ShowPipelineStats)
+        return;
+
+    // Log stats every 60 frames (approximately once per second at 60fps)
+    static uint32_t s_LogCounter = 0;
+    if (++s_LogCounter >= 60)
+    {
+        s_LogCounter = 0;
+
+        Log::Write(LOGLEVEL_TRACE,
+            L"[EI Stats] Mushrooms: %u (%.1f%%), Terrain: %u (%.1f%%), Dispatch: %ux%u, "
+            L"Read: %.1fKB, Write: %.1fKB",
+            m_Stats.MushroomCount,
+            m_Stats.MushroomBufferUtilization,
+            m_Stats.TerrainTileCount,
+            m_Stats.TerrainBufferUtilization,
+            m_Stats.DispatchTilesX,
+            m_Stats.DispatchTilesY,
+            m_Stats.TotalReadBytes / 1024.0f,
+            m_Stats.TotalWriteBytes / 1024.0f);
+    }
 }
