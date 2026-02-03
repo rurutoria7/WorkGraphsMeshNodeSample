@@ -9,7 +9,75 @@
 | Phase 3 | Bees + Butterflies | Planned | Standard MS |
 | Phase 4 | Grass (Dense + Sparse) | Planned | **Option B: Separate CS Pass** |
 | Phase 5 | Trees + Rocks | Planned | **Amplification Shader + MS** |
-| Phase 6 | Terrain Chunks | Planned | Standard MS |
+| Phase 6 | Terrain Chunks | ✅ COMPLETED | Standard MS |
+
+---
+
+## Current Implementation DAG (Terrain + Mushroom)
+
+This diagram shows the simplified pipeline for the currently implemented geometry types: Terrain and Mushrooms.
+
+```mermaid
+flowchart LR
+    classDef shaderNode fill:#F08080,stroke:#333,stroke-width:2px
+    classDef bufferNode fill:#87CEFA,stroke:#333,stroke-width:2px
+
+    subgraph Pass0["Pass 0: Clear"]
+        Clear(("ClearCountersCS"))
+    end
+
+    subgraph Buffers0["Buffers: After Clear"]
+        Counters0[["Counters = 0"]]
+        Inst0[("Instance Buffers<br/>(Terrain, Mush) = empty")]
+        Args0[("Arg Buffers<br/>(Terrain, Mush) = 0")]
+    end
+
+    subgraph Pass1["Pass 1: Gen Instances"]
+        Gen(("GenerateInstancesCS"))
+    end
+
+    subgraph Buffers1["Buffers: After Gen"]
+        Counters1[["Counters Updated"]]
+        TerrainInst[("TerrainInst Populated")]
+        MushInst[("MushroomInst Populated")]
+    end
+
+    subgraph Pass2["Pass 2: Finalize Args"]
+        Fin(("FinalizeArgsCS"))
+    end
+
+    subgraph Buffers2["Buffers: Render-Ready"]
+        TerrainArgs[("TerrainArgs Populated")]
+        MushArgs[("MushroomArgs Populated")]
+    end
+
+    subgraph Pass3["Pass 3: Render"]
+        direction TB
+        TerrainMS(("1. TerrainMS"))
+        MushMS(("2. MushroomMS"))
+    end
+
+    %% Class Assignments
+    class Clear,Gen,Fin,TerrainMS,MushMS shaderNode
+    class Counters0,Inst0,Args0,Counters1,TerrainInst,MushInst,TerrainArgs,MushArgs bufferNode
+
+    %% Connections
+    Clear --> Buffers0
+    
+    Buffers0 --> Gen
+
+    Gen --> Counters1
+    Gen --> TerrainInst
+    Gen --> MushInst
+
+    Counters1 --> Fin
+    Fin --> Buffers2
+
+    TerrainInst --> TerrainMS
+    MushInst --> MushMS
+    TerrainArgs -->|"ExecuteIndirect"| TerrainMS
+    MushArgs -->|"ExecuteIndirect"| MushMS
+```
 
 ---
 
@@ -19,6 +87,9 @@
 
 ```mermaid
 flowchart LR
+    classDef shaderNode fill:#F08080,stroke:#333,stroke-width:2px
+    classDef bufferNode fill:#87CEFA,stroke:#333,stroke-width:2px
+
     subgraph Pass0["Pass 0: Clear"]
         Clear(("ClearCountersCS"))
     end
@@ -49,6 +120,10 @@ flowchart LR
     subgraph Pass3["Pass 3: Render"]
         MushMS(("MushroomMS"))
     end
+
+    %% Class Assignments
+    class Clear,Generate,Finalize,MushMS shaderNode
+    class Counter0,MushInst0,MushArgs0,Counter1,MushInst1,MushArgs1 bufferNode
 
     %% Clear outputs
     Clear --> Counter0
@@ -123,7 +198,10 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    subgraph Pass1["Pass 1: Generate Instances"]
+    classDef shaderNode fill:#F08080,stroke:#333,stroke-width:2px
+    classDef bufferNode fill:#87CEFA,stroke:#333,stroke-width:2px
+
+    subgraph Pass1["Pass 1: Gen Instances"]
         Gen1(("GenerateInstancesCS<br/>8×8 threads per group"))
     end
 
@@ -133,7 +211,7 @@ flowchart LR
         SGrass[["SparseGrassInst[Nsg]<br/>(80-250m)"]]
     end
 
-    subgraph Pass1a["Pass 1a: Finalize Tile Args"]
+    subgraph Pass1a["Pass 1a: Fin. Tile Args"]
         FinTile(("FinalizeDetailedTileArgsCS"))
     end
 
@@ -141,7 +219,7 @@ flowchart LR
         DTArgs[["DetailedTileArgs = {Ndt, 1, 1}"]]
     end
 
-    subgraph Pass1b["Pass 1b: Generate Dense Grass"]
+    subgraph Pass1b["Pass 1b: Gen Dense Grass"]
         Gen2(("GenerateDenseGrassCS<br/>16×16 threads per group<br/>ExecuteIndirect"))
     end
 
@@ -149,6 +227,11 @@ flowchart LR
         DGrass[["DenseGrassInst[Ndg]<br/>(< 80m)"]]
     end
 
+    %% Class Assignments
+    class Gen1,FinTile,Gen2 shaderNode
+    class DTR,DTCount,SGrass,DTArgs,DGrass bufferNode
+
+    %% Connections
     Gen1 --> DTR
     Gen1 --> DTCount
     Gen1 --> SGrass
@@ -219,7 +302,10 @@ Pass 2: FinalizeArgsCS (normal)
 
 ```mermaid
 flowchart LR
-    subgraph Pass1["Pass 1: Generate Instances"]
+    classDef shaderNode fill:#F08080,stroke:#333,stroke-width:2px
+    classDef bufferNode fill:#87CEFA,stroke:#333,stroke-width:2px
+
+    subgraph Pass1["Pass 1: Gen Instances"]
         Gen(("GenerateInstancesCS"))
     end
 
@@ -244,6 +330,11 @@ flowchart LR
         end
     end
 
+    %% Class Assignments
+    class Gen,Fin,AS,MS shaderNode
+    class TreeInst,TreeCount,TArgs,Payload bufferNode
+
+    %% Connections
     Gen --> TreeInst
     Gen --> TreeCount
     TreeCount --> Fin
@@ -330,52 +421,90 @@ Total (3 splines): ~864 bytes << 16KB payload limit ✅
 
 ```mermaid
 flowchart LR
-    subgraph CPU["CPU (per frame)"]
+    classDef shaderNode fill:#F08080,stroke:#333,stroke-width:2px
+    classDef bufferNode fill:#87CEFA,stroke:#333,stroke-width:2px
+    classDef cpuNode fill:#90EE90,stroke:#333,stroke-width:2px
+
+    subgraph CPU["CPU"]
         Frustum["Compute Frustum → ChunkGrid bounds"]
     end
 
     subgraph Pass0["Pass 0: Clear"]
-        Clear(("ClearCountersCS<br/>dispatch(1,1,1)"))
+        Clear(("ClearCountersCS"))
+    end
+    
+    subgraph Buffers0["Buffers: After Clear"]
+        Counters0[["Counters = 0"]]
+        Instances0[["Instance Buffers = empty"]]
+        IndirectArgs0[["Indirect Args = 0"]]
     end
 
-    subgraph Pass1["Pass 1: Generate Instances"]
-        Gen(("GenerateInstancesCS<br/>dispatch(tilesX, tilesY, 1)<br/>8×8 threads per group"))
+    subgraph Pass1["Pass 1: Gen Instances"]
+        Gen(("GenerateInstancesCS"))
     end
 
-    subgraph Pass1a["Pass 1a: Finalize Tile Args"]
-        FinTile(("FinalizeDetailedTileArgsCS<br/>dispatch(1,1,1)"))
+    subgraph Buffers1["Buffers: After Gen"]
+        Counters1[["Counters Updated<br/>(excl. dense grass)"]]
+        Instances1[["Instance Buffers Populated<br/>(Trees, Rocks, Sparse Grass etc.)"]]
+        TileRecords[["DetailedTileRecords<br/>(for dense grass)"]]
     end
 
-    subgraph Pass1b["Pass 1b: Dense Grass"]
-        GenGrass(("GenerateDenseGrassCS<br/>ExecuteIndirect<br/>16×16 threads per group"))
+    subgraph Pass1a["Pass 1a: Fin. Tile Args"]
+        FinTile(("FinalizeDetailedTileArgsCS"))
     end
 
-    subgraph Pass2["Pass 2: Finalize Args"]
-        Fin(("FinalizeArgsCS<br/>dispatch(1,1,1)"))
+    subgraph Buffers1a["Buffers: Tile Args Ready"]
+        TileArgs[["DetailedTileArgs<br/>(Dispatch args for dense grass pass)"]]
+    end
+
+    subgraph Pass1b["Pass 1b: Gen Dense Grass"]
+        GenGrass(("GenerateDenseGrassCS"))
+    end
+
+    subgraph Buffers1b["Buffers: After Dense Grass"]
+        Counters2[["Dense Grass Counter Updated"]]
+        Instances2[["DenseGrassInst Buffer Populated"]]
+    end
+
+    subgraph Pass2["Pass 2: Finalize All Args"]
+        Fin(("FinalizeArgsCS"))
+    end
+
+    subgraph Buffers2["Buffers: Render-Ready"]
+        AllArgs[["All IndirectArgs Populated<br/>(Mushroom, Tree, Grass...)"]]
     end
 
     subgraph Pass3["Pass 3: Render"]
-        direction TB
-        Terrain["1. TerrainMS"]
-        Tree["2. TreeAS + SplineMS"]
-        Rock["3. RockMS"]
-        Mush["4. MushroomMS"]
-        FlrD["5. FlowerDenseMS"]
-        FlrS["6. FlowerSparseMS"]
-        GrassD["7. DenseGrassMS"]
-        GrassS["8. SparseGrassMS"]
-        Bee["9. BeeMS"]
-        Butt["10. ButterflyMS"]
+        Renderers("TerrainMS<br/>TreeAS+SplineMS<br/>RockMS<br/>MushroomMS<br/>FlowerDenseMS<br/>FlowerSparseMS<br/>DenseGrassMS<br/>SparseGrassMS<br/>BeeMS<br/>ButterflyMS")
     end
 
-    CPU -->|"ChunkGridOffset/Size"| Pass0
-    Pass0 --> Pass1
-    Pass1 --> Pass1a
-    Pass1a --> Pass1b
-    Pass1b --> Pass2
-    Pass2 --> Pass3
+    %% Class Assignments
+    class Frustum cpuNode
+    class Clear,Gen,FinTile,GenGrass,Fin,Renderers shaderNode
+    class Counters0,Instances0,IndirectArgs0,Counters1,Instances1,TileRecords,TileArgs,Counters2,Instances2,AllArgs bufferNode
 
-    Terrain --> Tree --> Rock --> Mush --> FlrD --> FlrS --> GrassD --> GrassS --> Bee --> Butt
+    %% Main Flow
+    Frustum --> Clear
+    Clear --> Buffers0
+
+    Buffers0 --> Gen
+    Gen --> Buffers1
+    
+    Counters1 --> FinTile
+    FinTile --> Buffers1a
+
+    TileRecords --> GenGrass
+    TileArgs -->|"ExecuteIndirect"| GenGrass
+    GenGrass --> Buffers1b
+    
+    Counters1 --> Fin
+    Counters2 --> Fin
+    Fin --> Buffers2
+
+    %% Inputs to Render Pass
+    Instances1 --> Renderers
+    Instances2 --> Renderers
+    AllArgs -->|"ExecuteIndirect"| Renderers
 ```
 
 ---
