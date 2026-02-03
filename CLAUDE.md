@@ -3,6 +3,18 @@
 ## Project Overview
 AMD Work Graphs Mesh Node Sample - 使用 D3D12 Work Graphs 和 Mesh Nodes 实现 GPU 驱动的程序化渲染。基于 FidelityFX SDK/Cauldron 框架。
 
+## Git Branches & Worktrees
+
+**Branches:**
+- `main` - 主分支 (Execute Indirect 開發)
+- `workgraph-minimal` - Work Graph 精簡版本
+
+**Worktrees:**
+| Path | Branch | 用途 |
+|------|--------|------|
+| `/mnt/c/CGV/Projects/D3DWorkgraph/WorkGraphsMeshNodeSample` | main | 主開發目錄 (EI Pipeline) |
+| `/mnt/c/CGV/Projects/D3DWorkgraph/workgraph` | workgraph-minimal | Work Graph 參考實現 |
+
 ## Two Rendering Pipelines
 
 ### 1. Work Graph Pipeline (原始)
