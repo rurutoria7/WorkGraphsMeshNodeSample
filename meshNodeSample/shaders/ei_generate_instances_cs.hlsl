@@ -139,11 +139,12 @@ void GenerateInstancesCS(
 
     // ==========================================
     // Tile-level frustum cull (for tile-based geometry like mushrooms)
+    // NOTE: Removed to match Work Graph behavior - WG version doesn't have tile-level cull
     // ==========================================
 
-    const AxisAlignedBoundingBox tileBB = GetGridBoundingBox(tileGridPos, tileSize, -100, 300);
-    if (!tileBB.IsVisible(ComputeClipPlanes()))
-        return;
+    // const AxisAlignedBoundingBox tileBB = GetGridBoundingBox(tileGridPos, tileSize, -100, 300);
+    // if (!tileBB.IsVisible(ComputeClipPlanes()))
+    //     return;
 
     // ==========================================
     // Determine biome from tile center
@@ -179,8 +180,9 @@ void GenerateInstancesCS(
         float2 treePos;
         bool hasTree = HasTree(detailedTileGridPos, treeType, treePos);
 
-        if (hasTree && isDetailedTileVisible &&
-            distToCamera < (mushroomMaxDistance * 1.5 + detailedTileSize * 2))
+        // NOTE: Removed isDetailedTileVisible check to match Work Graph behavior
+        // WG version (biomes.hlsl:261-262) only checks distance, not visibility
+        if (hasTree && distToCamera < (mushroomMaxDistance * 1.5 + detailedTileSize * 2))
         {
             const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
             const int mushroomCount = (int)round(lerp(1, maxMushroomsPerDetailedTile, Random(seed, 67823)));
