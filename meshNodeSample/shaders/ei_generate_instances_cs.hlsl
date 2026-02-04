@@ -138,13 +138,13 @@ void GenerateInstancesCS(
     }
 
     // ==========================================
-    // Tile-level frustum cull (for tile-based geometry like mushrooms)
-    // NOTE: Removed to match Work Graph behavior - WG version doesn't have tile-level cull
+    // Tile-level frustum cull (matches WG ChunkGrid behavior in world.hlsl:157)
+    // WG only sends visible tiles to biome nodes (hasTileOutput = tileBB.IsVisible)
     // ==========================================
 
-    // const AxisAlignedBoundingBox tileBB = GetGridBoundingBox(tileGridPos, tileSize, -100, 300);
-    // if (!tileBB.IsVisible(ComputeClipPlanes()))
-    //     return;
+    const AxisAlignedBoundingBox tileBB = GetGridBoundingBox(tileGridPos, tileSize, -100, 300);
+    if (!tileBB.IsVisible(ComputeClipPlanes()))
+        return;
 
     // ==========================================
     // Determine biome from tile center

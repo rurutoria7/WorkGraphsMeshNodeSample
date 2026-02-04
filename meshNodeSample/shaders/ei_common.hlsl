@@ -50,7 +50,8 @@ cbuffer EICBData : register(b0)
 #define COUNTER_COUNT         6
 
 // Max world-gen instances per type
-#define MAX_WORLDGEN_MUSHROOM_INSTANCES  8192
+// EXPERIMENT: Increased from 8192 to 65536 for EI vs WG performance comparison
+#define MAX_WORLDGEN_MUSHROOM_INSTANCES  65536
 #define MAX_WORLDGEN_FLOWER_INSTANCES    16384
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
@@ -87,7 +88,12 @@ static const float beeFadeStartDistance       = 30.f;
 static const float earthRadius = 6000.f;
 
 // Max mushrooms per detailed tile
-static const uint maxMushroomsPerDetailedTile = 3;
+// EXPERIMENT: Adjust this value for EI vs WG performance comparison
+//   Baseline: 3    (  ~500-1,500 instances)
+//   Medium:  10    (~2,000-5,000 instances)
+//   High:    30    (~6,000-15,000 instances)
+//   Extreme: 100   (~20,000-50,000 instances)
+static const uint maxMushroomsPerDetailedTile = 10;
 
 // ==========================================
 // Instance data structures

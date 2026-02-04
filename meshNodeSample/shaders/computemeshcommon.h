@@ -49,7 +49,10 @@
 #define COUNTER_COUNT         6
 
 // Maximum world-gen instances per geometry type
-#define MAX_WORLDGEN_MUSHROOM_INSTANCES  8192
+// EXPERIMENT: Increased from 8192 to 65536 for EI vs WG performance comparison
+//   Original:  8192  (supports Baseline & Medium)
+//   Expanded: 65536  (supports High & Extreme conditions)
+#define MAX_WORLDGEN_MUSHROOM_INSTANCES  65536
 #define MAX_WORLDGEN_FLOWER_INSTANCES    16384
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
