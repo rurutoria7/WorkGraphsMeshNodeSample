@@ -34,4 +34,14 @@ void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
     g_FlowerSparseIndirectArgs[0].ThreadGroupCountX = 0;
     g_FlowerSparseIndirectArgs[0].ThreadGroupCountY = 1;
     g_FlowerSparseIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear bee indirect args
+    g_BeeIndirectArgs[0].ThreadGroupCountX = 0;
+    g_BeeIndirectArgs[0].ThreadGroupCountY = 1;
+    g_BeeIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear butterfly indirect args
+    g_ButterflyIndirectArgs[0].ThreadGroupCountX = 0;
+    g_ButterflyIndirectArgs[0].ThreadGroupCountY = 1;
+    g_ButterflyIndirectArgs[0].ThreadGroupCountZ = 1;
 }

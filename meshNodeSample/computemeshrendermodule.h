@@ -180,6 +180,16 @@ private:
     cauldron::ParameterSet*   m_pWorldGenFlowerSparseParamSet = nullptr;
     ID3D12PipelineState*      m_pWorldGenFlowerSparsePSO = nullptr;
 
+    // Bee mesh shader pipeline (Phase 3)
+    cauldron::RootSignature*  m_pWorldGenBeeRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenBeeParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenBeePSO = nullptr;
+
+    // Butterfly mesh shader pipeline (Phase 3)
+    cauldron::RootSignature*  m_pWorldGenButterflyRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenButterflyParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenButterflyPSO = nullptr;
+
     // GPU Buffers
     cauldron::Buffer* m_pCounterBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomBuffer = nullptr;
@@ -190,6 +200,10 @@ private:
     cauldron::Buffer* m_pWorldGenFlowerArgs = nullptr;
     cauldron::Buffer* m_pWorldGenFlowerSparseBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenFlowerSparseArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenBeeBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenBeeArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenButterflyBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenButterflyArgs = nullptr;
 
     // Deferred shading pipeline
     const cauldron::Texture*  m_pShadingOutput = nullptr;

@@ -286,7 +286,76 @@ void GenerateInstancesCS(
         }
     }
 
+    // ==========================================
+    // Butterfly generation (grassland biome, 2% chance)
+    // Based on biomes.hlsl:413-443
+    // ==========================================
+    {
+        const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
+
+        const float butterflyProbability = 0.02f;
+        const bool hasButterflyOutput =
+            (distToCamera < butterflyMaxDistance) &&
+            (Random(seed, 1998) < butterflyProbability);
+
+        if (hasButterflyOutput)
+        {
+            // Position = terrain position at detailed tile center (matches WG: threadCenterWorldPosition)
+            float3 butterflyPos = detailedTileCenter;
+
+            uint idx;
+            g_Counters.InterlockedAdd(COUNTER_BUTTERFLY * 4, 1, idx);
+
+            if (idx < MAX_WORLDGEN_BUTTERFLY_INSTANCES)
+            {
+                ButterflyInstanceData inst;
+                inst.Position = float4(butterflyPos, 1.0);
+                g_ButterflyInstances[idx] = inst;
+            }
+        }
+    }
+
+    // ==========================================
+    // Bee generation (flower-based, 30% chance)
+    // Based on biomes.hlsl:456-512
+    // Bees spawn at the position of the first flower in the patch
+    // ==========================================
+    {
+        const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
+
+        // Check if this detailed tile has flowers (recompute flower count)
+        const float3 biomeWeight = GetBiomeWeights(detailedTileWorldPos + detailedTileSize * 0.5);
+        const int flowerCount = (int)round(lerp(0, maxFlowersPerDetailedTile,
+            Random(seed, 2134) * biomeWeight.z));
+
+        const float beeProbability = 0.3f;
+        const bool hasBeeOutput =
+            (flowerCount > 0) &&
+            (distToCamera < beeMaxDistance) &&
+            (Random(seed, 2378) < beeProbability);
+
+        if (hasBeeOutput)
+        {
+            // Bee position = terrain position of the first flower
+            // (matches WG biomes.hlsl:507-508)
+            const float2 firstFlowerOffset = float2(
+                Random(asuint(detailedTileWorldPos.x), asuint(detailedTileWorldPos.y), 0, 4387),
+                Random(asuint(detailedTileWorldPos.x), asuint(detailedTileWorldPos.y), 0, 8327)
+            ) * detailedTileSize;
+            const float3 beePos = GetTerrainPosition(detailedTileWorldPos + firstFlowerOffset);
+
+            uint idx;
+            g_Counters.InterlockedAdd(COUNTER_BEE * 4, 1, idx);
+
+            if (idx < MAX_WORLDGEN_BEE_INSTANCES)
+            {
+                BeeInstanceData inst;
+                inst.Position = float4(beePos, 1.0);
+                g_BeeInstances[idx] = inst;
+            }
+        }
+    }
+
     // Future phases will add more geometry types here:
-    // - Bees, butterflies
     // - Grass
 }

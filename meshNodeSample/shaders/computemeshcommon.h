@@ -116,6 +116,11 @@ struct BeeInstanceData {
     Vec4 Position;      // xyz = world position, w = reserved
 };
 
+// Per-instance data for Butterfly (Phase 3)
+struct ButterflyInstanceData {
+    Vec4 Position;      // xyz = world position, w = reserved
+};
+
 // Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
 // Each tile = one mesh shader thread group
 // LOD 0: 64 tiles per chunk (8x8)
@@ -153,6 +158,10 @@ static const uint32_t BUFFER_SIZE_FLOWER_INST         = sizeof(FlowerInstanceDat
 static const uint32_t BUFFER_SIZE_FLOWER_ARGS         = sizeof(DispatchMeshArguments);             // 12 bytes
 static const uint32_t BUFFER_SIZE_FLOWER_SPARSE_INST  = sizeof(FlowerInstanceData) * MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES; // 256 KB
 static const uint32_t BUFFER_SIZE_FLOWER_SPARSE_ARGS  = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_BEE_INST            = sizeof(BeeInstanceData) * MAX_WORLDGEN_BEE_INSTANCES;             // 32 KB
+static const uint32_t BUFFER_SIZE_BEE_ARGS            = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_BUTTERFLY_INST      = sizeof(ButterflyInstanceData) * MAX_WORLDGEN_BUTTERFLY_INSTANCES; // 32 KB
+static const uint32_t BUFFER_SIZE_BUTTERFLY_ARGS      = sizeof(DispatchMeshArguments);             // 12 bytes
 
 // Total allocated buffer size
 static const uint32_t BUFFER_SIZE_TOTAL = BUFFER_SIZE_COUNTER +
@@ -163,7 +172,11 @@ static const uint32_t BUFFER_SIZE_TOTAL = BUFFER_SIZE_COUNTER +
                                           BUFFER_SIZE_FLOWER_INST +
                                           BUFFER_SIZE_FLOWER_ARGS +
                                           BUFFER_SIZE_FLOWER_SPARSE_INST +
-                                          BUFFER_SIZE_FLOWER_SPARSE_ARGS;
+                                          BUFFER_SIZE_FLOWER_SPARSE_ARGS +
+                                          BUFFER_SIZE_BEE_INST +
+                                          BUFFER_SIZE_BEE_ARGS +
+                                          BUFFER_SIZE_BUTTERFLY_INST +
+                                          BUFFER_SIZE_BUTTERFLY_ARGS;
 
 // Per-frame statistics collected from GPU counters
 struct EIPipelineStats {
@@ -240,6 +253,12 @@ struct MushroomInstanceData
 
 // Per-instance data for Bee (Milestone 1.D)
 struct BeeInstanceData
+{
+    float4 Position;    // xyz = world position, w = reserved
+};
+
+// Per-instance data for Butterfly (Phase 3)
+struct ButterflyInstanceData
 {
     float4 Position;    // xyz = world position, w = reserved
 };

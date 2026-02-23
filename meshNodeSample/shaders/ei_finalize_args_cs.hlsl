@@ -40,4 +40,20 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     g_FlowerSparseIndirectArgs[0].ThreadGroupCountX = flowerSparseCount;
     g_FlowerSparseIndirectArgs[0].ThreadGroupCountY = 1;
     g_FlowerSparseIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read bee count, clamped to max
+    uint beeCount = min(g_Counters.Load(COUNTER_BEE * 4), MAX_WORLDGEN_BEE_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per bee patch instance
+    g_BeeIndirectArgs[0].ThreadGroupCountX = beeCount;
+    g_BeeIndirectArgs[0].ThreadGroupCountY = 1;
+    g_BeeIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read butterfly count, clamped to max
+    uint butterflyCount = min(g_Counters.Load(COUNTER_BUTTERFLY * 4), MAX_WORLDGEN_BUTTERFLY_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per butterfly patch instance
+    g_ButterflyIndirectArgs[0].ThreadGroupCountX = butterflyCount;
+    g_ButterflyIndirectArgs[0].ThreadGroupCountY = 1;
+    g_ButterflyIndirectArgs[0].ThreadGroupCountZ = 1;
 }

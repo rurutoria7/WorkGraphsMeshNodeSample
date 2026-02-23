@@ -114,6 +114,16 @@ struct FlowerInstanceData
     float4 Position;    // xyz = world position of flower patch, w = reserved
 };
 
+struct BeeInstanceData
+{
+    float4 Position;    // xyz = world position, w = reserved
+};
+
+struct ButterflyInstanceData
+{
+    float4 Position;    // xyz = world position, w = reserved
+};
+
 // Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
 // Each tile = one mesh shader thread group
 struct TerrainTileInstanceData
@@ -148,6 +158,10 @@ RWStructuredBuffer<FlowerInstanceData>       g_FlowerInstances           : regis
 RWStructuredBuffer<DispatchMeshArguments>    g_FlowerIndirectArgs        : register(u6);
 RWStructuredBuffer<FlowerInstanceData>       g_FlowerSparseInstances     : register(u7);
 RWStructuredBuffer<DispatchMeshArguments>    g_FlowerSparseIndirectArgs  : register(u8);
+RWStructuredBuffer<BeeInstanceData>          g_BeeInstances              : register(u9);
+RWStructuredBuffer<DispatchMeshArguments>    g_BeeIndirectArgs           : register(u10);
+RWStructuredBuffer<ButterflyInstanceData>    g_ButterflyInstances        : register(u11);
+RWStructuredBuffer<DispatchMeshArguments>    g_ButterflyIndirectArgs     : register(u12);
 
 // ==========================================
 // Common accessor functions

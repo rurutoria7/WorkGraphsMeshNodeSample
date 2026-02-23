@@ -84,6 +84,8 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenTerrainPSO) m_pWorldGenTerrainPSO->Release();
     if (m_pWorldGenFlowerPSO) m_pWorldGenFlowerPSO->Release();
     if (m_pWorldGenFlowerSparsePSO) m_pWorldGenFlowerSparsePSO->Release();
+    if (m_pWorldGenBeePSO) m_pWorldGenBeePSO->Release();
+    if (m_pWorldGenButterflyPSO) m_pWorldGenButterflyPSO->Release();
     if (m_pWorldGenCommandSig)  m_pWorldGenCommandSig->Release();
     if (m_pWorldGenMeshParamSet)  delete m_pWorldGenMeshParamSet;
     if (m_pWorldGenMeshRootSig)   delete m_pWorldGenMeshRootSig;
@@ -93,6 +95,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenFlowerRootSig)   delete m_pWorldGenFlowerRootSig;
     if (m_pWorldGenFlowerSparseParamSet)  delete m_pWorldGenFlowerSparseParamSet;
     if (m_pWorldGenFlowerSparseRootSig)   delete m_pWorldGenFlowerSparseRootSig;
+    if (m_pWorldGenBeeParamSet)  delete m_pWorldGenBeeParamSet;
+    if (m_pWorldGenBeeRootSig)   delete m_pWorldGenBeeRootSig;
+    if (m_pWorldGenButterflyParamSet)  delete m_pWorldGenButterflyParamSet;
+    if (m_pWorldGenButterflyRootSig)   delete m_pWorldGenButterflyRootSig;
     if (m_pClearCountersPipeline)    delete m_pClearCountersPipeline;
     if (m_pGenerateInstancesPipeline) delete m_pGenerateInstancesPipeline;
     if (m_pFinalizeArgsPipeline)     delete m_pFinalizeArgsPipeline;
@@ -107,6 +113,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenFlowerArgs)        delete m_pWorldGenFlowerArgs;
     if (m_pWorldGenFlowerSparseBuffer) delete m_pWorldGenFlowerSparseBuffer;
     if (m_pWorldGenFlowerSparseArgs)   delete m_pWorldGenFlowerSparseArgs;
+    if (m_pWorldGenBeeBuffer)          delete m_pWorldGenBeeBuffer;
+    if (m_pWorldGenBeeArgs)            delete m_pWorldGenBeeArgs;
+    if (m_pWorldGenButterflyBuffer)    delete m_pWorldGenButterflyBuffer;
+    if (m_pWorldGenButterflyArgs)      delete m_pWorldGenButterflyArgs;
 
     // Stats readback buffer cleanup
     if (m_pCounterReadbackBuffer) m_pCounterReadbackBuffer->Release();
@@ -120,6 +130,8 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenTerrainPSO = nullptr;
     m_pWorldGenFlowerPSO = nullptr;
     m_pWorldGenFlowerSparsePSO = nullptr;
+    m_pWorldGenBeePSO = nullptr;
+    m_pWorldGenButterflyPSO = nullptr;
     m_pWorldGenCommandSig = nullptr;
     m_pWorldGenMeshParamSet = nullptr;
     m_pWorldGenMeshRootSig = nullptr;
@@ -129,6 +141,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenFlowerRootSig = nullptr;
     m_pWorldGenFlowerSparseParamSet = nullptr;
     m_pWorldGenFlowerSparseRootSig = nullptr;
+    m_pWorldGenBeeParamSet = nullptr;
+    m_pWorldGenBeeRootSig = nullptr;
+    m_pWorldGenButterflyParamSet = nullptr;
+    m_pWorldGenButterflyRootSig = nullptr;
     m_pClearCountersPipeline = nullptr;
     m_pGenerateInstancesPipeline = nullptr;
     m_pFinalizeArgsPipeline = nullptr;
@@ -143,6 +159,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenFlowerArgs = nullptr;
     m_pWorldGenFlowerSparseBuffer = nullptr;
     m_pWorldGenFlowerSparseArgs = nullptr;
+    m_pWorldGenBeeBuffer = nullptr;
+    m_pWorldGenBeeArgs = nullptr;
+    m_pWorldGenButterflyBuffer = nullptr;
+    m_pWorldGenButterflyArgs = nullptr;
 
     m_pCounterReadbackBuffer = nullptr;
 
@@ -365,6 +385,50 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenFlowerSparseArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
     }
 
+    // Bee instance buffer (RWStructuredBuffer<BeeInstanceData>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenBeeBuffer",
+            sizeof(BeeInstanceData) * MAX_WORLDGEN_BEE_INSTANCES,
+            sizeof(BeeInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenBeeBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Bee indirect args buffer (RWStructuredBuffer<DispatchMeshArguments>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenBeeArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenBeeArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Butterfly instance buffer (RWStructuredBuffer<ButterflyInstanceData>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenButterflyBuffer",
+            sizeof(ButterflyInstanceData) * MAX_WORLDGEN_BUTTERFLY_INSTANCES,
+            sizeof(ButterflyInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenButterflyBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Butterfly indirect args buffer (RWStructuredBuffer<DispatchMeshArguments>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenButterflyArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenButterflyArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
     // --- Compute Root Signature & Parameter Set ---
     // b0: CBV (EICBData)
     // u0: UAV (CounterBuffer - RWByteAddressBuffer)
@@ -376,6 +440,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
     // u6: UAV (FlowerIndirectArgs)
     // u7: UAV (FlowerSparseInstanceBuffer)
     // u8: UAV (FlowerSparseIndirectArgs)
+    // u9: UAV (BeeInstanceBuffer)
+    // u10: UAV (BeeIndirectArgs)
+    // u11: UAV (ButterflyInstanceBuffer)
+    // u12: UAV (ButterflyIndirectArgs)
     {
         RootSignatureDesc rootSigDesc;
         rootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
@@ -388,6 +456,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         rootSigDesc.AddBufferUAVSet(6, ShaderBindStage::Compute, 1);       // u6
         rootSigDesc.AddBufferUAVSet(7, ShaderBindStage::Compute, 1);       // u7
         rootSigDesc.AddBufferUAVSet(8, ShaderBindStage::Compute, 1);       // u8
+        rootSigDesc.AddBufferUAVSet(9, ShaderBindStage::Compute, 1);       // u9
+        rootSigDesc.AddBufferUAVSet(10, ShaderBindStage::Compute, 1);      // u10
+        rootSigDesc.AddBufferUAVSet(11, ShaderBindStage::Compute, 1);      // u11
+        rootSigDesc.AddBufferUAVSet(12, ShaderBindStage::Compute, 1);      // u12
 
         m_pWorldGenComputeRootSig = RootSignature::CreateRootSignature(L"WorldGenComputeRootSig", rootSigDesc);
 
@@ -403,6 +475,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerArgs, 6);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerSparseBuffer, 7);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerSparseArgs, 8);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenBeeBuffer, 9);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenBeeArgs, 10);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenButterflyBuffer, 11);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenButterflyArgs, 12);
     }
 
     // --- Compute Pipelines (compiled by Cauldron's built-in shader compiler) ---
@@ -722,7 +798,145 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         d3dDevice->Release();
     }
 
-    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower Dense + Flower Sparse)");
+    // --- Bee Mesh Shader Root Signature & Parameter Set ---
+    // b0: CBV (EICBData)
+    // t0: SRV (BeeInstanceBuffer)
+    {
+        RootSignatureDesc beeRootSigDesc;
+        beeRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        beeRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        beeRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenBeeRootSig = RootSignature::CreateRootSignature(L"WorldGenBeeRootSig", beeRootSigDesc);
+
+        m_pWorldGenBeeParamSet = ParameterSet::CreateParameterSet(m_pWorldGenBeeRootSig);
+        m_pWorldGenBeeParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenBeeParamSet->SetBufferSRV(m_pWorldGenBeeBuffer, 0);
+    }
+
+    // --- Bee Mesh Shader PSO ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"bee_worldgen_ms.hlsl", L"ms_6_6", L"BeeWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile bee world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"bee_worldgen_ms.hlsl", L"ps_6_6", L"BeeWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile bee world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenBeeRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenBeePSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    // --- Butterfly Mesh Shader Root Signature & Parameter Set ---
+    // b0: CBV (EICBData)
+    // t0: SRV (ButterflyInstanceBuffer)
+    {
+        RootSignatureDesc butterflyRootSigDesc;
+        butterflyRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        butterflyRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        butterflyRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenButterflyRootSig = RootSignature::CreateRootSignature(L"WorldGenButterflyRootSig", butterflyRootSigDesc);
+
+        m_pWorldGenButterflyParamSet = ParameterSet::CreateParameterSet(m_pWorldGenButterflyRootSig);
+        m_pWorldGenButterflyParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenButterflyParamSet->SetBufferSRV(m_pWorldGenButterflyBuffer, 0);
+    }
+
+    // --- Butterfly Mesh Shader PSO ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"butterfly_worldgen_ms.hlsl", L"ms_6_6", L"ButterflyWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile butterfly world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"butterfly_worldgen_ms.hlsl", L"ps_6_6", L"ButterflyWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile butterfly world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenButterflyRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenButterflyPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower Dense + Flower Sparse + Bee + Butterfly)");
 }
 
 // ==========================================
@@ -944,6 +1158,10 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenFlowerArgs->GetResource()),
             Barrier::UAV(m_pWorldGenFlowerSparseBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenFlowerSparseArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenBeeBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenBeeArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenButterflyBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenButterflyArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -967,6 +1185,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenTerrainBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenFlowerBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenFlowerSparseBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenBeeBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenButterflyBuffer->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -1019,6 +1239,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenTerrainArgs->GetResource()),
             Barrier::UAV(m_pWorldGenFlowerArgs->GetResource()),
             Barrier::UAV(m_pWorldGenFlowerSparseArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenBeeArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenButterflyArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
 
@@ -1037,6 +1259,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::IndirectArgument),
             Barrier::Transition(
                 m_pWorldGenFlowerSparseArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenBeeArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenButterflyArgs->GetResource(),
                 ResourceState::UnorderedAccess,
                 ResourceState::IndirectArgument),
         };
@@ -1136,7 +1366,29 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, flowerSparseArgsResource, 0, nullptr, 0);
         }
 
-        // (Future phases: more SetPSO + ExecuteIndirect calls here for other geometry types)
+        // --- BEE (render after flowers) ---
+        {
+            m_pWorldGenBeeParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenBeeParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenBeePSO);
+
+            ID3D12Resource* beeArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenBeeArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, beeArgsResource, 0, nullptr, 0);
+        }
+
+        // --- BUTTERFLY (render after bees) ---
+        {
+            m_pWorldGenButterflyParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenButterflyParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenButterflyPSO);
+
+            ID3D12Resource* butterflyArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenButterflyArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, butterflyArgsResource, 0, nullptr, 0);
+        }
 
         cmdList6->Release();
         EndRaster(pCmdList, nullptr);
@@ -1164,6 +1416,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::UnorderedAccess),
             Barrier::Transition(
                 m_pWorldGenFlowerSparseArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenBeeArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenButterflyArgs->GetResource(),
                 ResourceState::IndirectArgument,
                 ResourceState::UnorderedAccess),
         };
