@@ -24,4 +24,20 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     g_TerrainIndirectArgs[0].ThreadGroupCountX = terrainTileCount;
     g_TerrainIndirectArgs[0].ThreadGroupCountY = 1;
     g_TerrainIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read flower count, clamped to max
+    uint flowerCount = min(g_Counters.Load(COUNTER_FLOWER * 4), MAX_WORLDGEN_FLOWER_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per flower patch instance
+    g_FlowerIndirectArgs[0].ThreadGroupCountX = flowerCount;
+    g_FlowerIndirectArgs[0].ThreadGroupCountY = 1;
+    g_FlowerIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read sparse flower count, clamped to max
+    uint flowerSparseCount = min(g_Counters.Load(COUNTER_FLOWER_SPARSE * 4), MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per sparse flower patch instance
+    g_FlowerSparseIndirectArgs[0].ThreadGroupCountX = flowerSparseCount;
+    g_FlowerSparseIndirectArgs[0].ThreadGroupCountY = 1;
+    g_FlowerSparseIndirectArgs[0].ThreadGroupCountZ = 1;
 }

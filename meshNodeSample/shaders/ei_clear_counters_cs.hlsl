@@ -8,7 +8,7 @@
 [numthreads(1, 1, 1)]
 void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
 {
-    // Clear all counter slots (COUNTER_COUNT = 5)
+    // Clear all counter slots (COUNTER_COUNT = 7)
     [unroll]
     for (uint i = 0; i < COUNTER_COUNT; ++i)
     {
@@ -24,4 +24,14 @@ void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
     g_TerrainIndirectArgs[0].ThreadGroupCountX = 0;
     g_TerrainIndirectArgs[0].ThreadGroupCountY = 1;
     g_TerrainIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear flower (dense) indirect args
+    g_FlowerIndirectArgs[0].ThreadGroupCountX = 0;
+    g_FlowerIndirectArgs[0].ThreadGroupCountY = 1;
+    g_FlowerIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear flower (sparse) indirect args
+    g_FlowerSparseIndirectArgs[0].ThreadGroupCountX = 0;
+    g_FlowerSparseIndirectArgs[0].ThreadGroupCountY = 1;
+    g_FlowerSparseIndirectArgs[0].ThreadGroupCountZ = 1;
 }

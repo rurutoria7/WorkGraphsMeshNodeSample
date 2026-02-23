@@ -170,12 +170,26 @@ private:
     cauldron::ParameterSet*   m_pWorldGenTerrainParamSet = nullptr;
     ID3D12PipelineState*      m_pWorldGenTerrainPSO = nullptr;
 
+    // Flower mesh shader pipeline (Phase 2 - Dense, < 100m)
+    cauldron::RootSignature*  m_pWorldGenFlowerRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenFlowerParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenFlowerPSO = nullptr;
+
+    // Flower sparse mesh shader pipeline (Phase 2 - Sparse LOD, >= 100m)
+    cauldron::RootSignature*  m_pWorldGenFlowerSparseRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenFlowerSparseParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenFlowerSparsePSO = nullptr;
+
     // GPU Buffers
     cauldron::Buffer* m_pCounterBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomArgs = nullptr;
     cauldron::Buffer* m_pWorldGenTerrainBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenTerrainArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenFlowerBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenFlowerArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenFlowerSparseBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenFlowerSparseArgs = nullptr;
 
     // Deferred shading pipeline
     const cauldron::Texture*  m_pShadingOutput = nullptr;

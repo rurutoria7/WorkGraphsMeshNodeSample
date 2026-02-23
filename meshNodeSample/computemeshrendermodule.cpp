@@ -82,21 +82,31 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
 {
     if (m_pWorldGenMushroomPSO) m_pWorldGenMushroomPSO->Release();
     if (m_pWorldGenTerrainPSO) m_pWorldGenTerrainPSO->Release();
+    if (m_pWorldGenFlowerPSO) m_pWorldGenFlowerPSO->Release();
+    if (m_pWorldGenFlowerSparsePSO) m_pWorldGenFlowerSparsePSO->Release();
     if (m_pWorldGenCommandSig)  m_pWorldGenCommandSig->Release();
     if (m_pWorldGenMeshParamSet)  delete m_pWorldGenMeshParamSet;
     if (m_pWorldGenMeshRootSig)   delete m_pWorldGenMeshRootSig;
     if (m_pWorldGenTerrainParamSet)  delete m_pWorldGenTerrainParamSet;
     if (m_pWorldGenTerrainRootSig)   delete m_pWorldGenTerrainRootSig;
+    if (m_pWorldGenFlowerParamSet)  delete m_pWorldGenFlowerParamSet;
+    if (m_pWorldGenFlowerRootSig)   delete m_pWorldGenFlowerRootSig;
+    if (m_pWorldGenFlowerSparseParamSet)  delete m_pWorldGenFlowerSparseParamSet;
+    if (m_pWorldGenFlowerSparseRootSig)   delete m_pWorldGenFlowerSparseRootSig;
     if (m_pClearCountersPipeline)    delete m_pClearCountersPipeline;
     if (m_pGenerateInstancesPipeline) delete m_pGenerateInstancesPipeline;
     if (m_pFinalizeArgsPipeline)     delete m_pFinalizeArgsPipeline;
     if (m_pWorldGenComputeParamSet) delete m_pWorldGenComputeParamSet;
     if (m_pWorldGenComputeRootSig)  delete m_pWorldGenComputeRootSig;
-    if (m_pCounterBuffer)           delete m_pCounterBuffer;
-    if (m_pWorldGenMushroomBuffer)  delete m_pWorldGenMushroomBuffer;
-    if (m_pWorldGenMushroomArgs)    delete m_pWorldGenMushroomArgs;
-    if (m_pWorldGenTerrainBuffer)   delete m_pWorldGenTerrainBuffer;
-    if (m_pWorldGenTerrainArgs)     delete m_pWorldGenTerrainArgs;
+    if (m_pCounterBuffer)             delete m_pCounterBuffer;
+    if (m_pWorldGenMushroomBuffer)    delete m_pWorldGenMushroomBuffer;
+    if (m_pWorldGenMushroomArgs)      delete m_pWorldGenMushroomArgs;
+    if (m_pWorldGenTerrainBuffer)     delete m_pWorldGenTerrainBuffer;
+    if (m_pWorldGenTerrainArgs)       delete m_pWorldGenTerrainArgs;
+    if (m_pWorldGenFlowerBuffer)      delete m_pWorldGenFlowerBuffer;
+    if (m_pWorldGenFlowerArgs)        delete m_pWorldGenFlowerArgs;
+    if (m_pWorldGenFlowerSparseBuffer) delete m_pWorldGenFlowerSparseBuffer;
+    if (m_pWorldGenFlowerSparseArgs)   delete m_pWorldGenFlowerSparseArgs;
 
     // Stats readback buffer cleanup
     if (m_pCounterReadbackBuffer) m_pCounterReadbackBuffer->Release();
@@ -108,11 +118,17 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
 
     m_pWorldGenMushroomPSO = nullptr;
     m_pWorldGenTerrainPSO = nullptr;
+    m_pWorldGenFlowerPSO = nullptr;
+    m_pWorldGenFlowerSparsePSO = nullptr;
     m_pWorldGenCommandSig = nullptr;
     m_pWorldGenMeshParamSet = nullptr;
     m_pWorldGenMeshRootSig = nullptr;
     m_pWorldGenTerrainParamSet = nullptr;
     m_pWorldGenTerrainRootSig = nullptr;
+    m_pWorldGenFlowerParamSet = nullptr;
+    m_pWorldGenFlowerRootSig = nullptr;
+    m_pWorldGenFlowerSparseParamSet = nullptr;
+    m_pWorldGenFlowerSparseRootSig = nullptr;
     m_pClearCountersPipeline = nullptr;
     m_pGenerateInstancesPipeline = nullptr;
     m_pFinalizeArgsPipeline = nullptr;
@@ -123,6 +139,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenMushroomArgs = nullptr;
     m_pWorldGenTerrainBuffer = nullptr;
     m_pWorldGenTerrainArgs = nullptr;
+    m_pWorldGenFlowerBuffer = nullptr;
+    m_pWorldGenFlowerArgs = nullptr;
+    m_pWorldGenFlowerSparseBuffer = nullptr;
+    m_pWorldGenFlowerSparseArgs = nullptr;
 
     m_pCounterReadbackBuffer = nullptr;
 
@@ -226,6 +246,10 @@ void ComputeMeshRenderModule::Init(const json& initData)
         BUFFER_SIZE_MUSHROOM_INST / 1024.0f, MAX_WORLDGEN_MUSHROOM_INSTANCES);
     Log::Write(LOGLEVEL_INFO, L"  Terrain Buffer:     %.2f KB (%u max tiles)",
         BUFFER_SIZE_TERRAIN_TILE / 1024.0f, MAX_WORLDGEN_TERRAIN_TILES);
+    Log::Write(LOGLEVEL_INFO, L"  Flower Buffer:      %.2f KB (%u max instances)",
+        BUFFER_SIZE_FLOWER_INST / 1024.0f, MAX_WORLDGEN_FLOWER_INSTANCES);
+    Log::Write(LOGLEVEL_INFO, L"  Flower Sparse:      %.2f KB (%u max instances)",
+        BUFFER_SIZE_FLOWER_SPARSE_INST / 1024.0f, MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES);
     Log::Write(LOGLEVEL_INFO, L"  Total Allocated:    %.2f KB", BUFFER_SIZE_TOTAL / 1024.0f);
 
     SetModuleReady(true);
@@ -297,6 +321,50 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenTerrainArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
     }
 
+    // Flower instance buffer (RWStructuredBuffer<FlowerInstanceData>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenFlowerBuffer",
+            sizeof(FlowerInstanceData) * MAX_WORLDGEN_FLOWER_INSTANCES,
+            sizeof(FlowerInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenFlowerBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Flower indirect args buffer (RWStructuredBuffer<DispatchMeshArguments>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenFlowerArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenFlowerArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Flower sparse instance buffer (RWStructuredBuffer<FlowerInstanceData>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenFlowerSparseBuffer",
+            sizeof(FlowerInstanceData) * MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES,
+            sizeof(FlowerInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenFlowerSparseBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Flower sparse indirect args buffer (RWStructuredBuffer<DispatchMeshArguments>)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenFlowerSparseArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenFlowerSparseArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
     // --- Compute Root Signature & Parameter Set ---
     // b0: CBV (EICBData)
     // u0: UAV (CounterBuffer - RWByteAddressBuffer)
@@ -304,6 +372,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
     // u2: UAV (MushroomIndirectArgs)
     // u3: UAV (TerrainInstanceBuffer)
     // u4: UAV (TerrainIndirectArgs)
+    // u5: UAV (FlowerInstanceBuffer)
+    // u6: UAV (FlowerIndirectArgs)
+    // u7: UAV (FlowerSparseInstanceBuffer)
+    // u8: UAV (FlowerSparseIndirectArgs)
     {
         RootSignatureDesc rootSigDesc;
         rootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
@@ -312,6 +384,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         rootSigDesc.AddBufferUAVSet(2, ShaderBindStage::Compute, 1);       // u2
         rootSigDesc.AddBufferUAVSet(3, ShaderBindStage::Compute, 1);       // u3
         rootSigDesc.AddBufferUAVSet(4, ShaderBindStage::Compute, 1);       // u4
+        rootSigDesc.AddBufferUAVSet(5, ShaderBindStage::Compute, 1);       // u5
+        rootSigDesc.AddBufferUAVSet(6, ShaderBindStage::Compute, 1);       // u6
+        rootSigDesc.AddBufferUAVSet(7, ShaderBindStage::Compute, 1);       // u7
+        rootSigDesc.AddBufferUAVSet(8, ShaderBindStage::Compute, 1);       // u8
 
         m_pWorldGenComputeRootSig = RootSignature::CreateRootSignature(L"WorldGenComputeRootSig", rootSigDesc);
 
@@ -323,6 +399,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenMushroomArgs, 2);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenTerrainBuffer, 3);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenTerrainArgs, 4);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerBuffer, 5);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerArgs, 6);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerSparseBuffer, 7);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenFlowerSparseArgs, 8);
     }
 
     // --- Compute Pipelines (compiled by Cauldron's built-in shader compiler) ---
@@ -502,7 +582,147 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         d3dDevice->Release();
     }
 
-    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain)");
+    // --- Flower Mesh Shader Root Signature & Parameter Set ---
+    // b0: CBV (EICBData)
+    // t0: SRV (FlowerInstanceBuffer)
+    {
+        RootSignatureDesc flowerRootSigDesc;
+        flowerRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        flowerRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        flowerRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenFlowerRootSig = RootSignature::CreateRootSignature(L"WorldGenFlowerRootSig", flowerRootSigDesc);
+
+        m_pWorldGenFlowerParamSet = ParameterSet::CreateParameterSet(m_pWorldGenFlowerRootSig);
+        m_pWorldGenFlowerParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenFlowerParamSet->SetBufferSRV(m_pWorldGenFlowerBuffer, 0);
+    }
+
+    // --- Flower Mesh Shader PSO ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"flower_worldgen_ms.hlsl", L"ms_6_6", L"FlowerWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile flower world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"flower_worldgen_ms.hlsl", L"ps_6_6", L"FlowerWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile flower world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenFlowerRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // Flowers need no culling
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        // G-Buffer output: 3 render targets (BaseColor, Normal, Motion)
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());  // BaseColor
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;              // Normal
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;                    // Motion
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenFlowerPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    // --- Flower Sparse Mesh Shader Root Signature & Parameter Set ---
+    // b0: CBV (EICBData)
+    // t0: SRV (FlowerSparseInstanceBuffer)
+    {
+        RootSignatureDesc flowerSparseRootSigDesc;
+        flowerSparseRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        flowerSparseRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        flowerSparseRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenFlowerSparseRootSig = RootSignature::CreateRootSignature(L"WorldGenFlowerSparseRootSig", flowerSparseRootSigDesc);
+
+        m_pWorldGenFlowerSparseParamSet = ParameterSet::CreateParameterSet(m_pWorldGenFlowerSparseRootSig);
+        m_pWorldGenFlowerSparseParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenFlowerSparseParamSet->SetBufferSRV(m_pWorldGenFlowerSparseBuffer, 0);
+    }
+
+    // --- Flower Sparse Mesh Shader PSO ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"flower_sparse_worldgen_ms.hlsl", L"ms_6_6", L"FlowerSparseWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile flower sparse world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"flower_sparse_worldgen_ms.hlsl", L"ps_6_6", L"FlowerSparseWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile flower sparse world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenFlowerSparseRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // Billboards need no culling
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        // G-Buffer output: 3 render targets (BaseColor, Normal, Motion)
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());  // BaseColor
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;              // Normal
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;                    // Motion
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenFlowerSparsePSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower Dense + Flower Sparse)");
 }
 
 // ==========================================
@@ -720,6 +940,10 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenMushroomArgs->GetResource()),
             Barrier::UAV(m_pWorldGenTerrainBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenTerrainArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerSparseBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerSparseArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -741,6 +965,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pCounterBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenMushroomBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenTerrainBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerSparseBuffer->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -791,6 +1017,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
         Barrier uavBarriers[] = {
             Barrier::UAV(m_pWorldGenMushroomArgs->GetResource()),
             Barrier::UAV(m_pWorldGenTerrainArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenFlowerSparseArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
 
@@ -801,6 +1029,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::IndirectArgument),
             Barrier::Transition(
                 m_pWorldGenTerrainArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenFlowerArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenFlowerSparseArgs->GetResource(),
                 ResourceState::UnorderedAccess,
                 ResourceState::IndirectArgument),
         };
@@ -876,6 +1112,30 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, mushroomArgsResource, 0, nullptr, 0);
         }
 
+        // --- FLOWER DENSE (render after mushroom, < 100m) ---
+        {
+            m_pWorldGenFlowerParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenFlowerParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenFlowerPSO);
+
+            ID3D12Resource* flowerArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenFlowerArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, flowerArgsResource, 0, nullptr, 0);
+        }
+
+        // --- FLOWER SPARSE (render after dense flowers, >= 100m) ---
+        {
+            m_pWorldGenFlowerSparseParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenFlowerSparseParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenFlowerSparsePSO);
+
+            ID3D12Resource* flowerSparseArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenFlowerSparseArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, flowerSparseArgsResource, 0, nullptr, 0);
+        }
+
         // (Future phases: more SetPSO + ExecuteIndirect calls here for other geometry types)
 
         cmdList6->Release();
@@ -896,6 +1156,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::UnorderedAccess),
             Barrier::Transition(
                 m_pWorldGenTerrainArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenFlowerArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenFlowerSparseArgs->GetResource(),
                 ResourceState::IndirectArgument,
                 ResourceState::UnorderedAccess),
         };
@@ -1343,23 +1611,32 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     // Populate stats structure
     m_Stats.MushroomCount = counterValues[COUNTER_MUSHROOM];
     m_Stats.TerrainTileCount = counterValues[COUNTER_TERRAIN_TILE];
+    m_Stats.FlowerCount = counterValues[COUNTER_FLOWER];
+    m_Stats.FlowerSparseCount = counterValues[COUNTER_FLOWER_SPARSE];
     m_Stats.DispatchTilesX = dispatchTilesX;
     m_Stats.DispatchTilesY = dispatchTilesY;
 
     // Compute memory usage
     m_Stats.MushroomBufferUsed = m_Stats.MushroomCount * sizeof(MushroomInstanceData);
     m_Stats.TerrainBufferUsed = m_Stats.TerrainTileCount * sizeof(TerrainTileInstanceData);
+    m_Stats.FlowerBufferUsed = m_Stats.FlowerCount * sizeof(FlowerInstanceData);
+    m_Stats.FlowerSparseBufferUsed = m_Stats.FlowerSparseCount * sizeof(FlowerInstanceData);
     m_Stats.TotalBufferUsed = BUFFER_SIZE_COUNTER +
                               m_Stats.MushroomBufferUsed +
                               BUFFER_SIZE_MUSHROOM_ARGS +
                               m_Stats.TerrainBufferUsed +
-                              BUFFER_SIZE_TERRAIN_ARGS;
+                              BUFFER_SIZE_TERRAIN_ARGS +
+                              m_Stats.FlowerBufferUsed +
+                              BUFFER_SIZE_FLOWER_ARGS +
+                              m_Stats.FlowerSparseBufferUsed +
+                              BUFFER_SIZE_FLOWER_SPARSE_ARGS;
 
     // Compute VRAM throughput estimates
     // Pass 0: ClearCountersCS
     m_Stats.Pass0WriteBytes = COUNTER_COUNT * sizeof(uint32_t) +   // counters
                               sizeof(DispatchMeshArguments) +       // mushroom args
-                              sizeof(DispatchMeshArguments);        // terrain args
+                              sizeof(DispatchMeshArguments) +       // terrain args
+                              sizeof(DispatchMeshArguments);        // flower args
 
     // Pass 1: GenerateInstancesCS
     // Read: CB data (broadcast), ~272 bytes effectively constant
@@ -1367,15 +1644,19 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     m_Stats.Pass1ReadBytes = sizeof(EICBData);  // CB data (broadcast to all threads)
     m_Stats.Pass1WriteBytes = m_Stats.MushroomBufferUsed +
                               m_Stats.TerrainBufferUsed +
-                              (m_Stats.MushroomCount + m_Stats.TerrainTileCount) * sizeof(uint32_t); // atomic ops
+                              m_Stats.FlowerBufferUsed +
+                              m_Stats.FlowerSparseBufferUsed +
+                              (m_Stats.MushroomCount + m_Stats.TerrainTileCount + m_Stats.FlowerCount + m_Stats.FlowerSparseCount) * sizeof(uint32_t); // atomic ops
 
     // Pass 2: FinalizeArgsCS
-    m_Stats.Pass2ReadBytes = 2 * sizeof(uint32_t);   // Read mushroom + terrain counters
-    m_Stats.Pass2WriteBytes = 2 * sizeof(uint32_t);  // Write ThreadGroupCountX for both args
+    m_Stats.Pass2ReadBytes = 4 * sizeof(uint32_t);   // Read mushroom + terrain + flower + flower_sparse counters
+    m_Stats.Pass2WriteBytes = 4 * sizeof(uint32_t);  // Write ThreadGroupCountX for all args
 
     // Pass 3: Mesh Shader Render
     m_Stats.Pass3ReadBytes = m_Stats.MushroomBufferUsed +
                              m_Stats.TerrainBufferUsed +
+                             m_Stats.FlowerBufferUsed +
+                             m_Stats.FlowerSparseBufferUsed +
                              sizeof(EICBData);  // CB data
 
     // Totals
@@ -1389,6 +1670,8 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     // Utilization percentages
     m_Stats.MushroomBufferUtilization = (m_Stats.MushroomCount * 100.0f) / MAX_WORLDGEN_MUSHROOM_INSTANCES;
     m_Stats.TerrainBufferUtilization = (m_Stats.TerrainTileCount * 100.0f) / MAX_WORLDGEN_TERRAIN_TILES;
+    m_Stats.FlowerBufferUtilization = (m_Stats.FlowerCount * 100.0f) / MAX_WORLDGEN_FLOWER_INSTANCES;
+    m_Stats.FlowerSparseBufferUtilization = (m_Stats.FlowerSparseCount * 100.0f) / MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES;
 
     // Store in history
     m_StatsHistory[m_StatsHistoryIndex] = m_Stats;
@@ -1414,12 +1697,17 @@ void ComputeMeshRenderModule::RenderStatsUI()
         s_LogCounter = 0;
 
         Log::Write(LOGLEVEL_TRACE,
-            L"[EI Stats] Mushrooms: %u (%.1f%%), Terrain: %u (%.1f%%), Dispatch: %ux%u, "
-            L"Read: %.1fKB, Write: %.1fKB",
+            L"[EI Stats] Mushrooms: %u (%.1f%%), Terrain: %u (%.1f%%), "
+            L"Flowers Dense: %u (%.1f%%), Flowers Sparse: %u (%.1f%%), "
+            L"Dispatch: %ux%u, Read: %.1fKB, Write: %.1fKB",
             m_Stats.MushroomCount,
             m_Stats.MushroomBufferUtilization,
             m_Stats.TerrainTileCount,
             m_Stats.TerrainBufferUtilization,
+            m_Stats.FlowerCount,
+            m_Stats.FlowerBufferUtilization,
+            m_Stats.FlowerSparseCount,
+            m_Stats.FlowerSparseBufferUtilization,
             m_Stats.DispatchTilesX,
             m_Stats.DispatchTilesY,
             m_Stats.TotalReadBytes / 1024.0f,

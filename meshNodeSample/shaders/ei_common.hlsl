@@ -47,12 +47,14 @@ cbuffer EICBData : register(b0)
 #define COUNTER_BUTTERFLY     3
 #define COUNTER_TERRAIN       4  // Legacy: chunk-based (unused with tile-based)
 #define COUNTER_TERRAIN_TILE  5  // Tile-based terrain instances
-#define COUNTER_COUNT         6
+#define COUNTER_FLOWER_SPARSE 6  // Sparse flower LOD (>= 100m)
+#define COUNTER_COUNT         7
 
 // Max world-gen instances per type
 // EXPERIMENT: Increased from 8192 to 65536 for EI vs WG performance comparison
 #define MAX_WORLDGEN_MUSHROOM_INSTANCES  65536
 #define MAX_WORLDGEN_FLOWER_INSTANCES    16384
+#define MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES 16384  // Sparse flowers (100-300m)
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
 #define MAX_WORLDGEN_TERRAIN_TILES       16384  // Tile-based: up to 64 tiles per chunk
@@ -95,6 +97,9 @@ static const float earthRadius = 6000.f;
 //   Extreme: 100   (~20,000-50,000 instances)
 static const uint maxMushroomsPerDetailedTile = 30;
 
+// Max flowers per detailed tile (matches common.hlsl)
+static const int maxFlowersPerDetailedTile = 12;
+
 // ==========================================
 // Instance data structures
 // ==========================================
@@ -102,6 +107,11 @@ static const uint maxMushroomsPerDetailedTile = 30;
 struct MushroomInstanceData
 {
     float4 Position;    // xyz = world position, w = reserved
+};
+
+struct FlowerInstanceData
+{
+    float4 Position;    // xyz = world position of flower patch, w = reserved
 };
 
 // Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
@@ -129,11 +139,15 @@ struct DispatchMeshArguments
 // UAV / SRV Buffer Declarations
 // ==========================================
 
-RWByteAddressBuffer                          g_Counters             : register(u0);
-RWStructuredBuffer<MushroomInstanceData>     g_MushroomInstances    : register(u1);
-RWStructuredBuffer<DispatchMeshArguments>    g_MushroomIndirectArgs : register(u2);
-RWStructuredBuffer<TerrainTileInstanceData>  g_TerrainInstances     : register(u3);
-RWStructuredBuffer<DispatchMeshArguments>    g_TerrainIndirectArgs  : register(u4);
+RWByteAddressBuffer                          g_Counters                  : register(u0);
+RWStructuredBuffer<MushroomInstanceData>     g_MushroomInstances         : register(u1);
+RWStructuredBuffer<DispatchMeshArguments>    g_MushroomIndirectArgs      : register(u2);
+RWStructuredBuffer<TerrainTileInstanceData>  g_TerrainInstances          : register(u3);
+RWStructuredBuffer<DispatchMeshArguments>    g_TerrainIndirectArgs       : register(u4);
+RWStructuredBuffer<FlowerInstanceData>       g_FlowerInstances           : register(u5);
+RWStructuredBuffer<DispatchMeshArguments>    g_FlowerIndirectArgs        : register(u6);
+RWStructuredBuffer<FlowerInstanceData>       g_FlowerSparseInstances     : register(u7);
+RWStructuredBuffer<DispatchMeshArguments>    g_FlowerSparseIndirectArgs  : register(u8);
 
 // ==========================================
 // Common accessor functions

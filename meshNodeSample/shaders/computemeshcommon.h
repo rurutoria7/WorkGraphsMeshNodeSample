@@ -46,7 +46,8 @@
 #define COUNTER_BUTTERFLY     3
 #define COUNTER_TERRAIN       4  // Legacy: chunk-based (unused with tile-based)
 #define COUNTER_TERRAIN_TILE  5  // Tile-based terrain instances
-#define COUNTER_COUNT         6
+#define COUNTER_FLOWER_SPARSE 6  // Sparse flower LOD (>= 100m)
+#define COUNTER_COUNT         7
 
 // Maximum world-gen instances per geometry type
 // EXPERIMENT: Increased from 8192 to 65536 for EI vs WG performance comparison
@@ -54,6 +55,7 @@
 //   Expanded: 65536  (supports High & Extreme conditions)
 #define MAX_WORLDGEN_MUSHROOM_INSTANCES  65536
 #define MAX_WORLDGEN_FLOWER_INSTANCES    16384
+#define MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES 16384  // Sparse flowers (100-300m)
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
 #define MAX_WORLDGEN_TERRAIN_TILES       16384  // Tile-based: up to 64 tiles per chunk
@@ -142,33 +144,45 @@ struct DispatchMeshArguments {
 // ==========================================
 
 // Buffer size constants for memory analysis
-static const uint32_t BUFFER_SIZE_COUNTER        = COUNTER_COUNT * sizeof(uint32_t);          // 24 bytes
-static const uint32_t BUFFER_SIZE_MUSHROOM_INST  = sizeof(MushroomInstanceData) * MAX_WORLDGEN_MUSHROOM_INSTANCES;   // 128 KB
-static const uint32_t BUFFER_SIZE_MUSHROOM_ARGS  = sizeof(DispatchMeshArguments);             // 12 bytes
-static const uint32_t BUFFER_SIZE_TERRAIN_TILE   = sizeof(TerrainTileInstanceData) * MAX_WORLDGEN_TERRAIN_TILES;     // 512 KB
-static const uint32_t BUFFER_SIZE_TERRAIN_ARGS   = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_COUNTER             = COUNTER_COUNT * sizeof(uint32_t);          // 28 bytes
+static const uint32_t BUFFER_SIZE_MUSHROOM_INST       = sizeof(MushroomInstanceData) * MAX_WORLDGEN_MUSHROOM_INSTANCES;   // 1 MB
+static const uint32_t BUFFER_SIZE_MUSHROOM_ARGS       = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_TERRAIN_TILE        = sizeof(TerrainTileInstanceData) * MAX_WORLDGEN_TERRAIN_TILES;     // 512 KB
+static const uint32_t BUFFER_SIZE_TERRAIN_ARGS        = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_FLOWER_INST         = sizeof(FlowerInstanceData) * MAX_WORLDGEN_FLOWER_INSTANCES;       // 256 KB
+static const uint32_t BUFFER_SIZE_FLOWER_ARGS         = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_FLOWER_SPARSE_INST  = sizeof(FlowerInstanceData) * MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES; // 256 KB
+static const uint32_t BUFFER_SIZE_FLOWER_SPARSE_ARGS  = sizeof(DispatchMeshArguments);             // 12 bytes
 
 // Total allocated buffer size
 static const uint32_t BUFFER_SIZE_TOTAL = BUFFER_SIZE_COUNTER +
                                           BUFFER_SIZE_MUSHROOM_INST +
                                           BUFFER_SIZE_MUSHROOM_ARGS +
                                           BUFFER_SIZE_TERRAIN_TILE +
-                                          BUFFER_SIZE_TERRAIN_ARGS;
+                                          BUFFER_SIZE_TERRAIN_ARGS +
+                                          BUFFER_SIZE_FLOWER_INST +
+                                          BUFFER_SIZE_FLOWER_ARGS +
+                                          BUFFER_SIZE_FLOWER_SPARSE_INST +
+                                          BUFFER_SIZE_FLOWER_SPARSE_ARGS;
 
 // Per-frame statistics collected from GPU counters
 struct EIPipelineStats {
     // Instance counts (from counter buffer)
     uint32_t MushroomCount;
     uint32_t TerrainTileCount;
+    uint32_t FlowerCount;
+    uint32_t FlowerSparseCount;
 
     // Dispatch dimensions
     uint32_t DispatchTilesX;
     uint32_t DispatchTilesY;
 
     // Computed memory usage (bytes)
-    uint32_t MushroomBufferUsed;    // MushroomCount * sizeof(MushroomInstanceData)
-    uint32_t TerrainBufferUsed;     // TerrainTileCount * sizeof(TerrainTileInstanceData)
-    uint32_t TotalBufferUsed;       // Sum of all used buffer space
+    uint32_t MushroomBufferUsed;      // MushroomCount * sizeof(MushroomInstanceData)
+    uint32_t TerrainBufferUsed;       // TerrainTileCount * sizeof(TerrainTileInstanceData)
+    uint32_t FlowerBufferUsed;        // FlowerCount * sizeof(FlowerInstanceData)
+    uint32_t FlowerSparseBufferUsed;  // FlowerSparseCount * sizeof(FlowerInstanceData)
+    uint32_t TotalBufferUsed;         // Sum of all used buffer space
 
     // VRAM throughput estimates (bytes per frame)
     uint32_t Pass0WriteBytes;       // ClearCountersCS writes
@@ -181,8 +195,10 @@ struct EIPipelineStats {
     uint32_t TotalWriteBytes;
 
     // Utilization percentages
-    float MushroomBufferUtilization;  // MushroomCount / MAX_WORLDGEN_MUSHROOM_INSTANCES * 100
-    float TerrainBufferUtilization;   // TerrainTileCount / MAX_WORLDGEN_TERRAIN_TILES * 100
+    float MushroomBufferUtilization;      // MushroomCount / MAX_WORLDGEN_MUSHROOM_INSTANCES * 100
+    float TerrainBufferUtilization;       // TerrainTileCount / MAX_WORLDGEN_TERRAIN_TILES * 100
+    float FlowerBufferUtilization;        // FlowerCount / MAX_WORLDGEN_FLOWER_INSTANCES * 100
+    float FlowerSparseBufferUtilization;  // FlowerSparseCount / MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES * 100
 };
 
 #else  // HLSL

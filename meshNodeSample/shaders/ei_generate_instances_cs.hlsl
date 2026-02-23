@@ -215,7 +215,78 @@ void GenerateInstancesCS(
         }
     }
 
+    // ==========================================
+    // Flower generation (grassland biome)
+    // Based on biomes.hlsl:445-513
+    // Supports 2-layer LOD system:
+    //   Dense (< 100m): Full 3D geometry (stem + head)
+    //   Sparse (>= 100m, < 300m): Billboard geometry
+    // ==========================================
+
+    // Flowers use biomeWeight.z (grassland weight) and are generated in all biomes
+    // but probability is modulated by grassland weight
+    {
+        const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
+
+        // Distance culling with random variation (matching WG behavior)
+        const float flowerCullDistance = flowerMaxDistance - (Random(seed, 8437) * flowerMaxDistance * 0.2);
+
+        // Check visibility and distance (matching WG: isThreadVisible && distance check)
+        if (isDetailedTileVisible && distToCamera < flowerCullDistance)
+        {
+            // Determine LOD based on tile center distance (matching WG biomes.hlsl:477)
+            // WG uses tile center (32m x 32m tile) to decide LOD for the entire tile
+            // flowerType 0: Dense (< 100m), flowerType 1: Sparse (>= 100m)
+            const float3 tileCenterWorld = GetTerrainPosition(tileWorldPos + tileSize * 0.5);
+            const float tileCenterDist = distance(GetCameraPosition(), tileCenterWorld);
+            const bool useSparseFlower = tileCenterDist > flowerSparseStartDistance;
+
+            // Calculate flower count based on grassland biome weight
+            // (matching WG biomes.hlsl:453-454)
+            const int flowerCount = (int)round(lerp(0, maxFlowersPerDetailedTile,
+                Random(seed, 2134) * biomeWeights.z));
+
+            for (int i = 0; i < flowerCount; ++i)
+            {
+                // Compute flower position with random offset within detailed tile
+                // (matching WG biomes.hlsl:498-501)
+                const float2 offset = float2(
+                    Random(asuint(detailedTileWorldPos.x), asuint(detailedTileWorldPos.y), i, 4387),
+                    Random(asuint(detailedTileWorldPos.x), asuint(detailedTileWorldPos.y), i, 8327)
+                ) * detailedTileSize;
+
+                const float2 flowerPatchPos = detailedTileWorldPos + offset;
+
+                FlowerInstanceData inst;
+                inst.Position = float4(flowerPatchPos.x, 0, flowerPatchPos.y, 1.0);
+
+                if (useSparseFlower)
+                {
+                    // Write to sparse flower buffer (distant LOD)
+                    uint idx;
+                    g_Counters.InterlockedAdd(COUNTER_FLOWER_SPARSE * 4, 1, idx);
+
+                    if (idx < MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES)
+                    {
+                        g_FlowerSparseInstances[idx] = inst;
+                    }
+                }
+                else
+                {
+                    // Write to dense flower buffer (near LOD)
+                    uint idx;
+                    g_Counters.InterlockedAdd(COUNTER_FLOWER * 4, 1, idx);
+
+                    if (idx < MAX_WORLDGEN_FLOWER_INSTANCES)
+                    {
+                        g_FlowerInstances[idx] = inst;
+                    }
+                }
+            }
+        }
+    }
+
     // Future phases will add more geometry types here:
-    // - Grassland biome: flowers, bees, butterflies
-    // - All biomes: grass
+    // - Bees, butterflies
+    // - Grass
 }
