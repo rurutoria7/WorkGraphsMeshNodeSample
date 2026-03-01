@@ -296,17 +296,16 @@ void TerrainWorldGenMS(
 // Pixel Shader (G-Buffer Output)
 // ==========================================
 
-// Terrain color based on biome weights
-float3 GetTerrainBiomeColor(float2 worldPos)
+// Terrain color matching original v1.0.0 TerrainPixelShader (terrainrenderer.hlsl)
+float3 GetTerrainBiomeColor(float2 worldPos, float3 biomeWeights)
 {
-    float3 biome = GetBiomeWeights(worldPos);
+    const float  biomeFactor = lerp(1.0, 0.75, biomeWeights.y);
 
-    // Biome colors
-    static const float3 mountainColor  = float3(0.45, 0.40, 0.35);  // Grey-brown rock
-    static const float3 woodlandColor  = float3(0.20, 0.35, 0.15);  // Dark green
-    static const float3 grasslandColor = float3(0.40, 0.50, 0.20);  // Yellow-green
+    const float3 grassColor = pow(float3(0.41, 0.44, 0.29) * 2, 2.2) * 0.65 * biomeFactor *
+                              (0.75 + 0.25 * PerlinNoise2D(0.25 * worldPos));
+    const float3 rockColor  = float3(0.24, 0.24, 0.24);
 
-    return mountainColor * biome.x + woodlandColor * biome.y + grasslandColor * biome.z;
+    return lerp(grassColor, rockColor, biomeWeights.x);
 }
 
 DeferredPixelShaderOutput TerrainWorldGenPS(TerrainVertexOutput input)
@@ -323,7 +322,8 @@ DeferredPixelShaderOutput TerrainWorldGenPS(TerrainVertexOutput input)
     }
     else
     {
-        output.baseColor.rgb = GetTerrainBiomeColor(input.worldSpacePosition.xz);
+        const float3 biomeWeights = GetBiomeWeights(input.worldSpacePosition.xz);
+        output.baseColor.rgb = GetTerrainBiomeColor(input.worldSpacePosition.xz, biomeWeights);
     }
     output.baseColor.a = 1.0;
 
