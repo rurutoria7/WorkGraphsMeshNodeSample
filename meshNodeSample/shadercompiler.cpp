@@ -148,7 +148,15 @@ IDxcBlob* ShaderCompiler::CompileShader(const wchar_t* shaderFilePath, const wch
     {
         SafeRelease(result);
 
-        cauldron::CauldronCritical(L"Failed to compile shader %s\n%s", shaderFilePath, errorString.c_str());
+        // Log error string separately to avoid vswprintf_s crash from '%' in DXC output
+        OutputDebugStringW(L"=== Shader Compilation Error ===\n");
+        OutputDebugStringW(errorString.c_str());
+        OutputDebugStringW(L"\n================================\n");
+
+        // Also print to stderr for console visibility
+        fwprintf(stderr, L"=== Shader Compilation Error ===\n%s\n================================\n", errorString.c_str());
+
+        cauldron::CauldronCritical(L"Failed to compile shader %s (see debug output for details)", shaderFilePath);
     }
 
     IDxcBlob* outputBlob = nullptr;
