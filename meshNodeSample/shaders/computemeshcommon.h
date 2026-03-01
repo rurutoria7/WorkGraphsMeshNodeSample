@@ -47,7 +47,10 @@
 #define COUNTER_TERRAIN       4  // Legacy: chunk-based (unused with tile-based)
 #define COUNTER_TERRAIN_TILE  5  // Tile-based terrain instances
 #define COUNTER_FLOWER_SPARSE 6  // Sparse flower LOD (>= 100m)
-#define COUNTER_COUNT         7
+#define COUNTER_DETAILED_TILE 7  // Intermediate tiles for dense grass CS
+#define COUNTER_DENSE_GRASS   8  // Dense grass instances (< 80m)
+#define COUNTER_SPARSE_GRASS  9  // Sparse grass instances (80-250m)
+#define COUNTER_COUNT         10
 
 // Maximum world-gen instances per geometry type
 // EXPERIMENT: Increased from 8192 to 65536 for EI vs WG performance comparison
@@ -59,6 +62,10 @@
 #define MAX_WORLDGEN_BEE_INSTANCES       2048
 #define MAX_WORLDGEN_BUTTERFLY_INSTANCES 2048
 #define MAX_WORLDGEN_TERRAIN_TILES       16384  // Tile-based: up to 64 tiles per chunk
+#define MAX_WORLDGEN_DETAILED_TILES      16384  // Intermediate tiles for dense grass generation
+#define MAX_WORLDGEN_DENSE_GRASS_INSTANCES  1048576  // Dense grass (< 80m), 1M instances (32 MB)
+#define MAX_WORLDGEN_SPARSE_GRASS_INSTANCES 16384   // Sparse grass (80-250m)
+#define DENSE_GRASS_DISPATCH_DIM            1024    // DispatchMesh per-dim limit for dense grass 2D dispatch
 
 // ==========================================
 // Structures
@@ -121,6 +128,37 @@ struct ButterflyInstanceData {
     Vec4 Position;      // xyz = world position, w = reserved
 };
 
+// Intermediate record for dense grass generation (Phase 4)
+struct DetailedTileRecord {
+    int32_t  GridPositionX;
+    int32_t  GridPositionY;
+};
+
+// Per-instance data for Dense Grass (Phase 4, < 80m)
+// NOTE: Use float[3] instead of Vec3 to match HLSL float3 (12 bytes, not 16).
+// Vec3 is __m128 (16 bytes) which would create a stride mismatch with the HLSL struct.
+struct DenseGrassInstanceData {
+    float    PositionX;
+    float    PositionY;
+    float    PositionZ;
+    float    Height;
+    uint32_t BladeOffset;
+    uint32_t Padding[3];
+};
+
+// Per-instance data for Sparse Grass (Phase 4, 80-250m)
+struct SparseGrassInstanceData {
+    int32_t  GridPositionX;
+    int32_t  GridPositionY;
+};
+
+// D3D12_DISPATCH_ARGUMENTS for compute ExecuteIndirect (Phase 4)
+struct DispatchArguments {
+    uint32_t ThreadGroupCountX;
+    uint32_t ThreadGroupCountY;
+    uint32_t ThreadGroupCountZ;
+};
+
 // Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
 // Each tile = one mesh shader thread group
 // LOD 0: 64 tiles per chunk (8x8)
@@ -162,6 +200,12 @@ static const uint32_t BUFFER_SIZE_BEE_INST            = sizeof(BeeInstanceData) 
 static const uint32_t BUFFER_SIZE_BEE_ARGS            = sizeof(DispatchMeshArguments);             // 12 bytes
 static const uint32_t BUFFER_SIZE_BUTTERFLY_INST      = sizeof(ButterflyInstanceData) * MAX_WORLDGEN_BUTTERFLY_INSTANCES; // 32 KB
 static const uint32_t BUFFER_SIZE_BUTTERFLY_ARGS      = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_DETAILED_TILE       = sizeof(DetailedTileRecord) * MAX_WORLDGEN_DETAILED_TILES;           // 128 KB
+static const uint32_t BUFFER_SIZE_DETAILED_TILE_ARGS  = sizeof(DispatchArguments);                  // 12 bytes
+static const uint32_t BUFFER_SIZE_DENSE_GRASS_INST    = sizeof(DenseGrassInstanceData) * MAX_WORLDGEN_DENSE_GRASS_INSTANCES; // 8 MB
+static const uint32_t BUFFER_SIZE_DENSE_GRASS_ARGS    = sizeof(DispatchMeshArguments);             // 12 bytes
+static const uint32_t BUFFER_SIZE_SPARSE_GRASS_INST   = sizeof(SparseGrassInstanceData) * MAX_WORLDGEN_SPARSE_GRASS_INSTANCES; // 128 KB
+static const uint32_t BUFFER_SIZE_SPARSE_GRASS_ARGS   = sizeof(DispatchMeshArguments);             // 12 bytes
 
 // Total allocated buffer size
 static const uint32_t BUFFER_SIZE_TOTAL = BUFFER_SIZE_COUNTER +
@@ -176,7 +220,13 @@ static const uint32_t BUFFER_SIZE_TOTAL = BUFFER_SIZE_COUNTER +
                                           BUFFER_SIZE_BEE_INST +
                                           BUFFER_SIZE_BEE_ARGS +
                                           BUFFER_SIZE_BUTTERFLY_INST +
-                                          BUFFER_SIZE_BUTTERFLY_ARGS;
+                                          BUFFER_SIZE_BUTTERFLY_ARGS +
+                                          BUFFER_SIZE_DETAILED_TILE +
+                                          BUFFER_SIZE_DETAILED_TILE_ARGS +
+                                          BUFFER_SIZE_DENSE_GRASS_INST +
+                                          BUFFER_SIZE_DENSE_GRASS_ARGS +
+                                          BUFFER_SIZE_SPARSE_GRASS_INST +
+                                          BUFFER_SIZE_SPARSE_GRASS_ARGS;
 
 // Per-frame statistics collected from GPU counters
 struct EIPipelineStats {
@@ -212,6 +262,17 @@ struct EIPipelineStats {
     float TerrainBufferUtilization;       // TerrainTileCount / MAX_WORLDGEN_TERRAIN_TILES * 100
     float FlowerBufferUtilization;        // FlowerCount / MAX_WORLDGEN_FLOWER_INSTANCES * 100
     float FlowerSparseBufferUtilization;  // FlowerSparseCount / MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES * 100
+
+    // Phase 4: Grass stats
+    uint32_t DetailedTileCount;
+    uint32_t DenseGrassCount;
+    uint32_t SparseGrassCount;
+    uint32_t DetailedTileBufferUsed;
+    uint32_t DenseGrassBufferUsed;
+    uint32_t SparseGrassBufferUsed;
+    float    DetailedTileBufferUtilization;
+    float    DenseGrassBufferUtilization;
+    float    SparseGrassBufferUtilization;
 };
 
 #else  // HLSL
@@ -261,6 +322,37 @@ struct BeeInstanceData
 struct ButterflyInstanceData
 {
     float4 Position;    // xyz = world position, w = reserved
+};
+
+// Intermediate record for dense grass generation (Phase 4)
+struct DetailedTileRecord
+{
+    int GridPositionX;
+    int GridPositionY;
+};
+
+// Per-instance data for Dense Grass (Phase 4, < 80m)
+struct DenseGrassInstanceData
+{
+    float3 Position;
+    float  Height;
+    uint   BladeOffset;
+    uint   Pad[3];
+};
+
+// Per-instance data for Sparse Grass (Phase 4, 80-250m)
+struct SparseGrassInstanceData
+{
+    int GridPositionX;
+    int GridPositionY;
+};
+
+// D3D12_DISPATCH_ARGUMENTS for compute ExecuteIndirect
+struct DispatchArguments
+{
+    uint ThreadGroupCountX;
+    uint ThreadGroupCountY;
+    uint ThreadGroupCountZ;
 };
 
 // Per-instance data for Terrain Tile (Phase 6 - LOD-aware)

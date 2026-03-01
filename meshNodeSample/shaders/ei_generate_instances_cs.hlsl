@@ -356,6 +356,63 @@ void GenerateInstancesCS(
         }
     }
 
-    // Future phases will add more geometry types here:
-    // - Grass
+    // ==========================================
+    // Sparse grass generation (grassland biome, 80-250m)
+    // Based on biomes.hlsl:373-411
+    // ==========================================
+    {
+        bool hasSparseGrassOutput = true;
+
+        // Frustum cull (sphere test around detailed tile)
+        float radius = sqrt((float)(grassPatchesPerDetailedTile * grassPatchesPerDetailedTile)) * grassSpacing;
+        float3 detailedTileCurvedCenter = GetCurvedWorldSpacePosition(detailedTileCenter);
+        if (!IsSphereVisible(detailedTileCurvedCenter, radius, ComputeClipPlanes()))
+        {
+            hasSparseGrassOutput = false;
+        }
+
+        // Distance cull: only between denseGrassMaxDistance and sparseGrassMaxDistance
+        if ((distToCamera + radius) < denseGrassMaxDistance ||
+            (distToCamera + radius) > sparseGrassMaxDistance)
+        {
+            hasSparseGrassOutput = false;
+        }
+
+        if (hasSparseGrassOutput)
+        {
+            uint idx;
+            g_Counters.InterlockedAdd(COUNTER_SPARSE_GRASS * 4, 1, idx);
+
+            if (idx < MAX_WORLDGEN_SPARSE_GRASS_INSTANCES)
+            {
+                SparseGrassInstanceData inst;
+                inst.GridPositionX = detailedTileGridPos.x;
+                inst.GridPositionY = detailedTileGridPos.y;
+                g_SparseGrassInstances[idx] = inst;
+            }
+        }
+    }
+
+    // ==========================================
+    // Detailed tile output for dense grass (< 80m)
+    // Based on biomes.hlsl:515-528
+    // ==========================================
+    {
+        const bool hasDetailedTileOutput =
+            isDetailedTileVisible && (distToCamera < (denseGrassMaxDistance + (detailedTileSize * 2)));
+
+        if (hasDetailedTileOutput)
+        {
+            uint idx;
+            g_Counters.InterlockedAdd(COUNTER_DETAILED_TILE * 4, 1, idx);
+
+            if (idx < MAX_WORLDGEN_DETAILED_TILES)
+            {
+                DetailedTileRecord rec;
+                rec.GridPositionX = detailedTileGridPos.x;
+                rec.GridPositionY = detailedTileGridPos.y;
+                g_DetailedTileRecords[idx] = rec;
+            }
+        }
+    }
 }

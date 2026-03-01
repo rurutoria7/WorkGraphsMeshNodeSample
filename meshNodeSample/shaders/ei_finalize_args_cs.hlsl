@@ -1,11 +1,26 @@
 // Execute Indirect Pipeline - Finalize Indirect Args Compute Shader
 // Phase I.B: World-gen procedural pipeline
 //
-// Dispatched as (1,1,1) after instance generation.
-// Reads counter values and writes DispatchMesh indirect args.
+// Two entry points:
+//   FinalizeDetailedTileArgsCS - Dispatched (1,1,1) after Pass 1 to set up dense grass compute dispatch
+//   FinalizeArgsCS - Dispatched (1,1,1) after dense grass generation to set up all DispatchMesh args
 
 #include "ei_common.hlsl"
 
+// Entry point for Pass 1a: Finalize DetailedTile compute dispatch args
+// Reads COUNTER_DETAILED_TILE and writes DispatchArguments for GenerateDenseGrassCS
+[numthreads(1, 1, 1)]
+void FinalizeDetailedTileArgsCS(uint3 dtid : SV_DispatchThreadID)
+{
+    uint detailedTileCount = min(g_Counters.Load(COUNTER_DETAILED_TILE * 4), MAX_WORLDGEN_DETAILED_TILES);
+
+    // Write compute dispatch args: one thread group per detailed tile
+    g_DetailedTileArgs[0].ThreadGroupCountX = detailedTileCount;
+    g_DetailedTileArgs[0].ThreadGroupCountY = 1;
+    g_DetailedTileArgs[0].ThreadGroupCountZ = 1;
+}
+
+// Entry point for Pass 2: Finalize all DispatchMesh args
 [numthreads(1, 1, 1)]
 void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
 {
@@ -56,4 +71,24 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     g_ButterflyIndirectArgs[0].ThreadGroupCountX = butterflyCount;
     g_ButterflyIndirectArgs[0].ThreadGroupCountY = 1;
     g_ButterflyIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read dense grass count, clamped to max
+    uint denseGrassCount = min(g_Counters.Load(COUNTER_DENSE_GRASS * 4), MAX_WORLDGEN_DENSE_GRASS_INSTANCES);
+
+    // Write DispatchMesh args: 2D dispatch to avoid per-dimension overflow (max 65535 per dim)
+    // Dense grass can produce 100K-300K+ instances, exceeding the single-dimension limit.
+    // Use DENSE_GRASS_DISPATCH_DIM as the X dimension; Y = ceil(count / X).
+    // Mesh shader reconstructs 1D index: gid.x + gid.y * DENSE_GRASS_DISPATCH_DIM.
+    g_DenseGrassIndirectArgs[0].ThreadGroupCountX = min(denseGrassCount, (uint)DENSE_GRASS_DISPATCH_DIM);
+    g_DenseGrassIndirectArgs[0].ThreadGroupCountY = (denseGrassCount + DENSE_GRASS_DISPATCH_DIM - 1) / DENSE_GRASS_DISPATCH_DIM;
+    g_DenseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read sparse grass count, clamped to max
+    uint sparseGrassCount = min(g_Counters.Load(COUNTER_SPARSE_GRASS * 4), MAX_WORLDGEN_SPARSE_GRASS_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per sparse grass instance
+    // Y = sparseGrassThreadGroupsPerRecord (8 sub-tile patches per instance)
+    g_SparseGrassIndirectArgs[0].ThreadGroupCountX = sparseGrassCount;
+    g_SparseGrassIndirectArgs[0].ThreadGroupCountY = 8;
+    g_SparseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
 }

@@ -86,6 +86,9 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenFlowerSparsePSO) m_pWorldGenFlowerSparsePSO->Release();
     if (m_pWorldGenBeePSO) m_pWorldGenBeePSO->Release();
     if (m_pWorldGenButterflyPSO) m_pWorldGenButterflyPSO->Release();
+    if (m_pWorldGenDenseGrassPSO) m_pWorldGenDenseGrassPSO->Release();
+    if (m_pWorldGenSparseGrassPSO) m_pWorldGenSparseGrassPSO->Release();
+    if (m_pComputeCommandSig) m_pComputeCommandSig->Release();
     if (m_pWorldGenCommandSig)  m_pWorldGenCommandSig->Release();
     if (m_pWorldGenMeshParamSet)  delete m_pWorldGenMeshParamSet;
     if (m_pWorldGenMeshRootSig)   delete m_pWorldGenMeshRootSig;
@@ -99,6 +102,14 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenBeeRootSig)   delete m_pWorldGenBeeRootSig;
     if (m_pWorldGenButterflyParamSet)  delete m_pWorldGenButterflyParamSet;
     if (m_pWorldGenButterflyRootSig)   delete m_pWorldGenButterflyRootSig;
+    if (m_pDenseGrassComputeParamSet)  delete m_pDenseGrassComputeParamSet;
+    if (m_pDenseGrassComputeRootSig)   delete m_pDenseGrassComputeRootSig;
+    if (m_pGenerateDenseGrassPipeline) delete m_pGenerateDenseGrassPipeline;
+    if (m_pFinalizeDetailedTileArgsPipeline) delete m_pFinalizeDetailedTileArgsPipeline;
+    if (m_pWorldGenDenseGrassParamSet) delete m_pWorldGenDenseGrassParamSet;
+    if (m_pWorldGenDenseGrassRootSig)  delete m_pWorldGenDenseGrassRootSig;
+    if (m_pWorldGenSparseGrassParamSet) delete m_pWorldGenSparseGrassParamSet;
+    if (m_pWorldGenSparseGrassRootSig)  delete m_pWorldGenSparseGrassRootSig;
     if (m_pClearCountersPipeline)    delete m_pClearCountersPipeline;
     if (m_pGenerateInstancesPipeline) delete m_pGenerateInstancesPipeline;
     if (m_pFinalizeArgsPipeline)     delete m_pFinalizeArgsPipeline;
@@ -117,6 +128,12 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenBeeArgs)            delete m_pWorldGenBeeArgs;
     if (m_pWorldGenButterflyBuffer)    delete m_pWorldGenButterflyBuffer;
     if (m_pWorldGenButterflyArgs)      delete m_pWorldGenButterflyArgs;
+    if (m_pWorldGenDetailedTileBuffer) delete m_pWorldGenDetailedTileBuffer;
+    if (m_pWorldGenDetailedTileArgs)   delete m_pWorldGenDetailedTileArgs;
+    if (m_pWorldGenDenseGrassBuffer)   delete m_pWorldGenDenseGrassBuffer;
+    if (m_pWorldGenDenseGrassArgs)     delete m_pWorldGenDenseGrassArgs;
+    if (m_pWorldGenSparseGrassBuffer)  delete m_pWorldGenSparseGrassBuffer;
+    if (m_pWorldGenSparseGrassArgs)    delete m_pWorldGenSparseGrassArgs;
 
     // Stats readback buffer cleanup
     if (m_pCounterReadbackBuffer) m_pCounterReadbackBuffer->Release();
@@ -132,6 +149,9 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenFlowerSparsePSO = nullptr;
     m_pWorldGenBeePSO = nullptr;
     m_pWorldGenButterflyPSO = nullptr;
+    m_pWorldGenDenseGrassPSO = nullptr;
+    m_pWorldGenSparseGrassPSO = nullptr;
+    m_pComputeCommandSig = nullptr;
     m_pWorldGenCommandSig = nullptr;
     m_pWorldGenMeshParamSet = nullptr;
     m_pWorldGenMeshRootSig = nullptr;
@@ -145,6 +165,14 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenBeeRootSig = nullptr;
     m_pWorldGenButterflyParamSet = nullptr;
     m_pWorldGenButterflyRootSig = nullptr;
+    m_pDenseGrassComputeParamSet = nullptr;
+    m_pDenseGrassComputeRootSig = nullptr;
+    m_pGenerateDenseGrassPipeline = nullptr;
+    m_pFinalizeDetailedTileArgsPipeline = nullptr;
+    m_pWorldGenDenseGrassParamSet = nullptr;
+    m_pWorldGenDenseGrassRootSig = nullptr;
+    m_pWorldGenSparseGrassParamSet = nullptr;
+    m_pWorldGenSparseGrassRootSig = nullptr;
     m_pClearCountersPipeline = nullptr;
     m_pGenerateInstancesPipeline = nullptr;
     m_pFinalizeArgsPipeline = nullptr;
@@ -163,6 +191,12 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenBeeArgs = nullptr;
     m_pWorldGenButterflyBuffer = nullptr;
     m_pWorldGenButterflyArgs = nullptr;
+    m_pWorldGenDetailedTileBuffer = nullptr;
+    m_pWorldGenDetailedTileArgs = nullptr;
+    m_pWorldGenDenseGrassBuffer = nullptr;
+    m_pWorldGenDenseGrassArgs = nullptr;
+    m_pWorldGenSparseGrassBuffer = nullptr;
+    m_pWorldGenSparseGrassArgs = nullptr;
 
     m_pCounterReadbackBuffer = nullptr;
 
@@ -429,6 +463,72 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenButterflyArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
     }
 
+    // DetailedTile records buffer (Phase 4 - intermediate for dense grass)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenDetailedTileBuffer",
+            sizeof(DetailedTileRecord) * MAX_WORLDGEN_DETAILED_TILES,
+            sizeof(DetailedTileRecord),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenDetailedTileBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // DetailedTile compute dispatch args
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenDetailedTileArgs",
+            sizeof(DispatchArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenDetailedTileArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Dense grass instance buffer
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenDenseGrassBuffer",
+            sizeof(DenseGrassInstanceData) * MAX_WORLDGEN_DENSE_GRASS_INSTANCES,
+            sizeof(DenseGrassInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenDenseGrassBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Dense grass DispatchMesh args
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenDenseGrassArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenDenseGrassArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Sparse grass instance buffer
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenSparseGrassBuffer",
+            sizeof(SparseGrassInstanceData) * MAX_WORLDGEN_SPARSE_GRASS_INSTANCES,
+            sizeof(SparseGrassInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenSparseGrassBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Sparse grass DispatchMesh args
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenSparseGrassArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenSparseGrassArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
     // --- Compute Root Signature & Parameter Set ---
     // b0: CBV (EICBData)
     // u0: UAV (CounterBuffer - RWByteAddressBuffer)
@@ -444,6 +544,12 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
     // u10: UAV (BeeIndirectArgs)
     // u11: UAV (ButterflyInstanceBuffer)
     // u12: UAV (ButterflyIndirectArgs)
+    // u13: UAV (DetailedTileRecords)
+    // u14: UAV (DetailedTileArgs)
+    // u15: UAV (SparseGrassInstances)
+    // u16: UAV (SparseGrassIndirectArgs)
+    // u17: UAV (DenseGrassInstances)
+    // u18: UAV (DenseGrassIndirectArgs)
     {
         RootSignatureDesc rootSigDesc;
         rootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
@@ -460,6 +566,12 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         rootSigDesc.AddBufferUAVSet(10, ShaderBindStage::Compute, 1);      // u10
         rootSigDesc.AddBufferUAVSet(11, ShaderBindStage::Compute, 1);      // u11
         rootSigDesc.AddBufferUAVSet(12, ShaderBindStage::Compute, 1);      // u12
+        rootSigDesc.AddBufferUAVSet(13, ShaderBindStage::Compute, 1);      // u13
+        rootSigDesc.AddBufferUAVSet(14, ShaderBindStage::Compute, 1);      // u14
+        rootSigDesc.AddBufferUAVSet(15, ShaderBindStage::Compute, 1);      // u15
+        rootSigDesc.AddBufferUAVSet(16, ShaderBindStage::Compute, 1);      // u16
+        rootSigDesc.AddBufferUAVSet(17, ShaderBindStage::Compute, 1);      // u17
+        rootSigDesc.AddBufferUAVSet(18, ShaderBindStage::Compute, 1);      // u18
 
         m_pWorldGenComputeRootSig = RootSignature::CreateRootSignature(L"WorldGenComputeRootSig", rootSigDesc);
 
@@ -479,6 +591,12 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenBeeArgs, 10);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenButterflyBuffer, 11);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenButterflyArgs, 12);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenDetailedTileBuffer, 13);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenDetailedTileArgs, 14);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenSparseGrassBuffer, 15);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenSparseGrassArgs, 16);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenDenseGrassBuffer, 17);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenDenseGrassArgs, 18);
     }
 
     // --- Compute Pipelines (compiled by Cauldron's built-in shader compiler) ---
@@ -502,6 +620,13 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         psoDesc.AddShaderDesc(ShaderBuildDesc::Compute(
             L"ei_finalize_args_cs.hlsl", L"FinalizeArgsCS", ShaderModel::SM6_6));
         m_pFinalizeArgsPipeline = PipelineObject::CreatePipelineObject(L"EI_FinalizeArgs", psoDesc);
+    }
+    {
+        PipelineDesc psoDesc;
+        psoDesc.SetRootSignature(m_pWorldGenComputeRootSig);
+        psoDesc.AddShaderDesc(ShaderBuildDesc::Compute(
+            L"ei_finalize_args_cs.hlsl", L"FinalizeDetailedTileArgsCS", ShaderModel::SM6_6));
+        m_pFinalizeDetailedTileArgsPipeline = PipelineObject::CreatePipelineObject(L"EI_FinalizeDetailedTileArgs", psoDesc);
     }
 
     // --- Mesh Shader Root Signature & Parameter Set ---
@@ -936,7 +1061,193 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         d3dDevice->Release();
     }
 
-    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower Dense + Flower Sparse + Bee + Butterfly)");
+    // --- Dense Grass Compute Root Signature & Pipeline ---
+    // Separate root sig for GenerateDenseGrassCS (dispatched via compute ExecuteIndirect)
+    // b0: CBV (EICBData)
+    // t0: SRV (DetailedTileRecords - read input)
+    // u0: UAV (CounterBuffer)
+    // u1: UAV (DenseGrassOutput)
+    {
+        RootSignatureDesc denseGrassComputeRootSigDesc;
+        denseGrassComputeRootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
+        denseGrassComputeRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::Compute, 1);        // t0
+        denseGrassComputeRootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);        // u0
+        denseGrassComputeRootSigDesc.AddBufferUAVSet(1, ShaderBindStage::Compute, 1);        // u1
+
+        m_pDenseGrassComputeRootSig = RootSignature::CreateRootSignature(L"DenseGrassComputeRootSig", denseGrassComputeRootSigDesc);
+
+        m_pDenseGrassComputeParamSet = ParameterSet::CreateParameterSet(m_pDenseGrassComputeRootSig);
+        m_pDenseGrassComputeParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pDenseGrassComputeParamSet->SetBufferSRV(m_pWorldGenDetailedTileBuffer, 0);  // t0: DetailedTile input
+        m_pDenseGrassComputeParamSet->SetBufferUAV(m_pCounterBuffer, 0);                // u0: Counter
+        m_pDenseGrassComputeParamSet->SetBufferUAV(m_pWorldGenDenseGrassBuffer, 1);     // u1: DenseGrass output
+    }
+    {
+        PipelineDesc psoDesc;
+        psoDesc.SetRootSignature(m_pDenseGrassComputeRootSig);
+        psoDesc.AddShaderDesc(ShaderBuildDesc::Compute(
+            L"ei_generate_dense_grass_cs.hlsl", L"GenerateDenseGrassCS", ShaderModel::SM6_6));
+        m_pGenerateDenseGrassPipeline = PipelineObject::CreatePipelineObject(L"EI_GenerateDenseGrass", psoDesc);
+    }
+
+    // --- Compute Command Signature for ExecuteIndirect (D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH) ---
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        D3D12_INDIRECT_ARGUMENT_DESC argDesc = {};
+        argDesc.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+
+        D3D12_COMMAND_SIGNATURE_DESC sigDesc = {};
+        sigDesc.ByteStride = sizeof(DispatchArguments);
+        sigDesc.NumArgumentDescs = 1;
+        sigDesc.pArgumentDescs = &argDesc;
+        sigDesc.NodeMask = 0;
+
+        HRESULT hr = d3dDevice->CreateCommandSignature(&sigDesc, nullptr, IID_PPV_ARGS(&m_pComputeCommandSig));
+        CauldronThrowOnFail(hr);
+
+        d3dDevice->Release();
+    }
+
+    // --- Dense Grass Mesh Shader Root Signature & PSO ---
+    // b0: CBV (EICBData)
+    // t0: SRV (DenseGrassInstanceBuffer)
+    // t1: SRV (CounterBuffer - for bounds checking with 2D dispatch)
+    {
+        RootSignatureDesc denseGrassRootSigDesc;
+        denseGrassRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        denseGrassRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 2);        // t0, t1
+        denseGrassRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenDenseGrassRootSig = RootSignature::CreateRootSignature(L"WorldGenDenseGrassRootSig", denseGrassRootSigDesc);
+
+        m_pWorldGenDenseGrassParamSet = ParameterSet::CreateParameterSet(m_pWorldGenDenseGrassRootSig);
+        m_pWorldGenDenseGrassParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenDenseGrassParamSet->SetBufferSRV(m_pWorldGenDenseGrassBuffer, 0);  // t0
+        m_pWorldGenDenseGrassParamSet->SetBufferSRV(m_pCounterBuffer, 1);             // t1
+    }
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"dense_grass_worldgen_ms.hlsl", L"ms_6_6", L"DenseGrassWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile dense grass world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"dense_grass_worldgen_ms.hlsl", L"ps_6_6", L"DenseGrassWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile dense grass world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenDenseGrassRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // Grass blades need no culling
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenDenseGrassPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    // --- Sparse Grass Mesh Shader Root Signature & PSO ---
+    // b0: CBV (EICBData)
+    // t0: SRV (SparseGrassInstanceBuffer)
+    {
+        RootSignatureDesc sparseGrassRootSigDesc;
+        sparseGrassRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        sparseGrassRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        sparseGrassRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenSparseGrassRootSig = RootSignature::CreateRootSignature(L"WorldGenSparseGrassRootSig", sparseGrassRootSigDesc);
+
+        m_pWorldGenSparseGrassParamSet = ParameterSet::CreateParameterSet(m_pWorldGenSparseGrassRootSig);
+        m_pWorldGenSparseGrassParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenSparseGrassParamSet->SetBufferSRV(m_pWorldGenSparseGrassBuffer, 0);
+    }
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"sparse_grass_worldgen_ms.hlsl", L"ms_6_6", L"SparseGrassWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile sparse grass world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"sparse_grass_worldgen_ms.hlsl", L"ps_6_6", L"SparseGrassWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile sparse grass world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenSparseGrassRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // Billboard grass needs no culling
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenSparseGrassPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower + Bee + Butterfly + Grass)");
 }
 
 // ==========================================
@@ -1162,6 +1473,12 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenBeeArgs->GetResource()),
             Barrier::UAV(m_pWorldGenButterflyBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenButterflyArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenDetailedTileBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenDetailedTileArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenDenseGrassBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenDenseGrassArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenSparseGrassBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenSparseGrassArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -1187,8 +1504,78 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenFlowerSparseBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenBeeBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenButterflyBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenDetailedTileBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenSparseGrassBuffer->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
+    }
+
+    // --- Pass 1a: Finalize DetailedTile compute dispatch args ---
+    {
+        GPUScopedProfileCapture marker(pCmdList, L"EI Finalize DetailedTile Args");
+
+        m_pWorldGenComputeParamSet->Bind(pCmdList, m_pFinalizeDetailedTileArgsPipeline);
+        SetPipelineState(pCmdList, m_pFinalizeDetailedTileArgsPipeline);
+
+        Dispatch(pCmdList, 1, 1, 1);
+    }
+
+    // UAV Barrier on DetailedTileArgs + transitions for compute dispatch
+    // DetailedTileArgs: UAV → IndirectArgument (for ExecuteIndirect)
+    // DetailedTileBuffer: UAV → NonPixelShaderResource (read as SRV t0 by GenerateDenseGrassCS)
+    {
+        Barrier uavBarrier = Barrier::UAV(m_pWorldGenDetailedTileArgs->GetResource());
+        ResourceBarrier(pCmdList, 1, &uavBarrier);
+
+        Barrier transitions[] = {
+            Barrier::Transition(
+                m_pWorldGenDetailedTileArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenDetailedTileBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+        };
+        ResourceBarrier(pCmdList, _countof(transitions), transitions);
+    }
+
+    // --- Pass 1b: Generate Dense Grass (compute ExecuteIndirect) ---
+    {
+        GPUScopedProfileCapture marker(pCmdList, L"EI Generate Dense Grass");
+
+        // Allocate CB for dense grass compute (same data)
+        BufferAddressInfo denseGrassCbInfo = GetDynamicBufferPool()->AllocConstantBuffer(sizeof(cbData), &cbData);
+        m_pDenseGrassComputeParamSet->UpdateRootConstantBuffer(&denseGrassCbInfo, 0);
+        m_pDenseGrassComputeParamSet->Bind(pCmdList, m_pGenerateDenseGrassPipeline);
+        SetPipelineState(pCmdList, m_pGenerateDenseGrassPipeline);
+
+        // ExecuteIndirect using compute command signature
+        ID3D12GraphicsCommandList* cmdList = pCmdList->GetImpl()->DX12CmdList();
+        ID3D12Resource* detailedTileArgsResource = const_cast<ID3D12Resource*>(
+            m_pWorldGenDetailedTileArgs->GetResource()->GetImpl()->DX12Resource());
+        cmdList->ExecuteIndirect(m_pComputeCommandSig, 1, detailedTileArgsResource, 0, nullptr, 0);
+    }
+
+    // UAV Barriers after dense grass generation + transition buffers back to UAV
+    {
+        Barrier uavBarriers[] = {
+            Barrier::UAV(m_pCounterBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenDenseGrassBuffer->GetResource()),
+        };
+        ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
+
+        Barrier transitions[] = {
+            Barrier::Transition(
+                m_pWorldGenDetailedTileArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenDetailedTileBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+        };
+        ResourceBarrier(pCmdList, _countof(transitions), transitions);
     }
 
     // --- Pass 2: Finalize Args ---
@@ -1241,6 +1628,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenFlowerSparseArgs->GetResource()),
             Barrier::UAV(m_pWorldGenBeeArgs->GetResource()),
             Barrier::UAV(m_pWorldGenButterflyArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenDenseGrassArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenSparseGrassArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
 
@@ -1269,8 +1658,60 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 m_pWorldGenButterflyArgs->GetResource(),
                 ResourceState::UnorderedAccess,
                 ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenDenseGrassArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenSparseGrassArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
         };
         ResourceBarrier(pCmdList, _countof(argsTransitions), argsTransitions);
+    }
+
+    // Transition instance buffers + counter buffer: UAV → NonPixelShaderResource for mesh shader SRV reads
+    // Counter buffer is needed by dense grass mesh shader for 2D dispatch bounds checking
+    {
+        Barrier instanceTransitions[] = {
+            Barrier::Transition(
+                m_pWorldGenMushroomBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenTerrainBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenFlowerBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenFlowerSparseBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenBeeBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenButterflyBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenDenseGrassBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenSparseGrassBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pCounterBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+        };
+        ResourceBarrier(pCmdList, _countof(instanceTransitions), instanceTransitions);
     }
 
     // --- Pass 3: Render ---
@@ -1366,7 +1807,31 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, flowerSparseArgsResource, 0, nullptr, 0);
         }
 
-        // --- BEE (render after flowers) ---
+        // --- DENSE GRASS (render after flowers, < 80m) ---
+        {
+            m_pWorldGenDenseGrassParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenDenseGrassParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenDenseGrassPSO);
+
+            ID3D12Resource* denseGrassArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenDenseGrassArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, denseGrassArgsResource, 0, nullptr, 0);
+        }
+
+        // --- SPARSE GRASS (render after dense grass, 80-250m) ---
+        {
+            m_pWorldGenSparseGrassParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenSparseGrassParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenSparseGrassPSO);
+
+            ID3D12Resource* sparseGrassArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenSparseGrassArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, sparseGrassArgsResource, 0, nullptr, 0);
+        }
+
+        // --- BEE (render after grass) ---
         {
             m_pWorldGenBeeParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
             m_pWorldGenBeeParamSet->Bind(pCmdList, nullptr);
@@ -1426,8 +1891,59 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 m_pWorldGenButterflyArgs->GetResource(),
                 ResourceState::IndirectArgument,
                 ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenDenseGrassArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenSparseGrassArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
         };
         ResourceBarrier(pCmdList, _countof(argsTransitions), argsTransitions);
+    }
+
+    // Transition instance buffers + counter buffer back to UAV for next frame's compute writes
+    {
+        Barrier instanceTransitions[] = {
+            Barrier::Transition(
+                m_pWorldGenMushroomBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenTerrainBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenFlowerBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenFlowerSparseBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenBeeBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenButterflyBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenDenseGrassBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenSparseGrassBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pCounterBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+        };
+        ResourceBarrier(pCmdList, _countof(instanceTransitions), instanceTransitions);
     }
 
     // Update statistics from readback buffer (reads previous frame's data)
@@ -1873,6 +2389,9 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     m_Stats.TerrainTileCount = counterValues[COUNTER_TERRAIN_TILE];
     m_Stats.FlowerCount = counterValues[COUNTER_FLOWER];
     m_Stats.FlowerSparseCount = counterValues[COUNTER_FLOWER_SPARSE];
+    m_Stats.DetailedTileCount = counterValues[COUNTER_DETAILED_TILE];
+    m_Stats.DenseGrassCount = counterValues[COUNTER_DENSE_GRASS];
+    m_Stats.SparseGrassCount = counterValues[COUNTER_SPARSE_GRASS];
     m_Stats.DispatchTilesX = dispatchTilesX;
     m_Stats.DispatchTilesY = dispatchTilesY;
 
@@ -1881,6 +2400,9 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     m_Stats.TerrainBufferUsed = m_Stats.TerrainTileCount * sizeof(TerrainTileInstanceData);
     m_Stats.FlowerBufferUsed = m_Stats.FlowerCount * sizeof(FlowerInstanceData);
     m_Stats.FlowerSparseBufferUsed = m_Stats.FlowerSparseCount * sizeof(FlowerInstanceData);
+    m_Stats.DetailedTileBufferUsed = m_Stats.DetailedTileCount * sizeof(DetailedTileRecord);
+    m_Stats.DenseGrassBufferUsed = m_Stats.DenseGrassCount * sizeof(DenseGrassInstanceData);
+    m_Stats.SparseGrassBufferUsed = m_Stats.SparseGrassCount * sizeof(SparseGrassInstanceData);
     m_Stats.TotalBufferUsed = BUFFER_SIZE_COUNTER +
                               m_Stats.MushroomBufferUsed +
                               BUFFER_SIZE_MUSHROOM_ARGS +
@@ -1889,34 +2411,48 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
                               m_Stats.FlowerBufferUsed +
                               BUFFER_SIZE_FLOWER_ARGS +
                               m_Stats.FlowerSparseBufferUsed +
-                              BUFFER_SIZE_FLOWER_SPARSE_ARGS;
+                              BUFFER_SIZE_FLOWER_SPARSE_ARGS +
+                              m_Stats.DetailedTileBufferUsed +
+                              BUFFER_SIZE_DETAILED_TILE_ARGS +
+                              m_Stats.DenseGrassBufferUsed +
+                              BUFFER_SIZE_DENSE_GRASS_ARGS +
+                              m_Stats.SparseGrassBufferUsed +
+                              BUFFER_SIZE_SPARSE_GRASS_ARGS;
 
     // Compute VRAM throughput estimates
     // Pass 0: ClearCountersCS
     m_Stats.Pass0WriteBytes = COUNTER_COUNT * sizeof(uint32_t) +   // counters
-                              sizeof(DispatchMeshArguments) +       // mushroom args
-                              sizeof(DispatchMeshArguments) +       // terrain args
-                              sizeof(DispatchMeshArguments);        // flower args
+                              sizeof(DispatchMeshArguments) * 8 +   // all 8 DispatchMesh args
+                              sizeof(DispatchArguments);             // DetailedTile compute args
 
-    // Pass 1: GenerateInstancesCS
+    // Pass 1: GenerateInstancesCS + Pass 1b: GenerateDenseGrassCS
     // Read: CB data (broadcast), ~272 bytes effectively constant
     // Write: instance data + atomic counter updates
-    m_Stats.Pass1ReadBytes = sizeof(EICBData);  // CB data (broadcast to all threads)
+    m_Stats.Pass1ReadBytes = sizeof(EICBData) +
+                             m_Stats.DetailedTileBufferUsed;  // Dense grass CS reads detailed tiles
     m_Stats.Pass1WriteBytes = m_Stats.MushroomBufferUsed +
                               m_Stats.TerrainBufferUsed +
                               m_Stats.FlowerBufferUsed +
                               m_Stats.FlowerSparseBufferUsed +
-                              (m_Stats.MushroomCount + m_Stats.TerrainTileCount + m_Stats.FlowerCount + m_Stats.FlowerSparseCount) * sizeof(uint32_t); // atomic ops
+                              m_Stats.DetailedTileBufferUsed +
+                              m_Stats.SparseGrassBufferUsed +
+                              m_Stats.DenseGrassBufferUsed +
+                              (m_Stats.MushroomCount + m_Stats.TerrainTileCount +
+                               m_Stats.FlowerCount + m_Stats.FlowerSparseCount +
+                               m_Stats.DetailedTileCount + m_Stats.SparseGrassCount +
+                               m_Stats.DenseGrassCount) * sizeof(uint32_t); // atomic ops
 
     // Pass 2: FinalizeArgsCS
-    m_Stats.Pass2ReadBytes = 4 * sizeof(uint32_t);   // Read mushroom + terrain + flower + flower_sparse counters
-    m_Stats.Pass2WriteBytes = 4 * sizeof(uint32_t);  // Write ThreadGroupCountX for all args
+    m_Stats.Pass2ReadBytes = COUNTER_COUNT * sizeof(uint32_t);   // Read all counters
+    m_Stats.Pass2WriteBytes = 8 * sizeof(DispatchMeshArguments); // Write all DispatchMesh args
 
     // Pass 3: Mesh Shader Render
     m_Stats.Pass3ReadBytes = m_Stats.MushroomBufferUsed +
                              m_Stats.TerrainBufferUsed +
                              m_Stats.FlowerBufferUsed +
                              m_Stats.FlowerSparseBufferUsed +
+                             m_Stats.DenseGrassBufferUsed +
+                             m_Stats.SparseGrassBufferUsed +
                              sizeof(EICBData);  // CB data
 
     // Totals
@@ -1932,6 +2468,9 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     m_Stats.TerrainBufferUtilization = (m_Stats.TerrainTileCount * 100.0f) / MAX_WORLDGEN_TERRAIN_TILES;
     m_Stats.FlowerBufferUtilization = (m_Stats.FlowerCount * 100.0f) / MAX_WORLDGEN_FLOWER_INSTANCES;
     m_Stats.FlowerSparseBufferUtilization = (m_Stats.FlowerSparseCount * 100.0f) / MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES;
+    m_Stats.DetailedTileBufferUtilization = (m_Stats.DetailedTileCount * 100.0f) / MAX_WORLDGEN_DETAILED_TILES;
+    m_Stats.DenseGrassBufferUtilization = (m_Stats.DenseGrassCount * 100.0f) / MAX_WORLDGEN_DENSE_GRASS_INSTANCES;
+    m_Stats.SparseGrassBufferUtilization = (m_Stats.SparseGrassCount * 100.0f) / MAX_WORLDGEN_SPARSE_GRASS_INSTANCES;
 
     // Store in history
     m_StatsHistory[m_StatsHistoryIndex] = m_Stats;
@@ -1958,16 +2497,19 @@ void ComputeMeshRenderModule::RenderStatsUI()
 
         Log::Write(LOGLEVEL_TRACE,
             L"[EI Stats] Mushrooms: %u (%.1f%%), Terrain: %u (%.1f%%), "
-            L"Flowers Dense: %u (%.1f%%), Flowers Sparse: %u (%.1f%%), "
-            L"Dispatch: %ux%u, Read: %.1fKB, Write: %.1fKB",
+            L"Flowers: %u/%u, DenseGrass: %u (%.1f%%), SparseGrass: %u (%.1f%%), "
+            L"DetailedTiles: %u, Dispatch: %ux%u, Read: %.1fKB, Write: %.1fKB",
             m_Stats.MushroomCount,
             m_Stats.MushroomBufferUtilization,
             m_Stats.TerrainTileCount,
             m_Stats.TerrainBufferUtilization,
             m_Stats.FlowerCount,
-            m_Stats.FlowerBufferUtilization,
             m_Stats.FlowerSparseCount,
-            m_Stats.FlowerSparseBufferUtilization,
+            m_Stats.DenseGrassCount,
+            m_Stats.DenseGrassBufferUtilization,
+            m_Stats.SparseGrassCount,
+            m_Stats.SparseGrassBufferUtilization,
+            m_Stats.DetailedTileCount,
             m_Stats.DispatchTilesX,
             m_Stats.DispatchTilesY,
             m_Stats.TotalReadBytes / 1024.0f,

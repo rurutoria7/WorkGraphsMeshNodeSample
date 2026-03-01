@@ -8,7 +8,7 @@
 [numthreads(1, 1, 1)]
 void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
 {
-    // Clear all counter slots (COUNTER_COUNT = 7)
+    // Clear all counter slots (COUNTER_COUNT = 10)
     [unroll]
     for (uint i = 0; i < COUNTER_COUNT; ++i)
     {
@@ -44,4 +44,19 @@ void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
     g_ButterflyIndirectArgs[0].ThreadGroupCountX = 0;
     g_ButterflyIndirectArgs[0].ThreadGroupCountY = 1;
     g_ButterflyIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear detailed tile compute dispatch args (Phase 4)
+    g_DetailedTileArgs[0].ThreadGroupCountX = 0;
+    g_DetailedTileArgs[0].ThreadGroupCountY = 1;
+    g_DetailedTileArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear sparse grass indirect args
+    g_SparseGrassIndirectArgs[0].ThreadGroupCountX = 0;
+    g_SparseGrassIndirectArgs[0].ThreadGroupCountY = 8;  // sparseGrassThreadGroupsPerRecord
+    g_SparseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear dense grass indirect args
+    g_DenseGrassIndirectArgs[0].ThreadGroupCountX = 0;
+    g_DenseGrassIndirectArgs[0].ThreadGroupCountY = 1;
+    g_DenseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
 }

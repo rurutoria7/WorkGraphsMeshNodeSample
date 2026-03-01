@@ -190,6 +190,23 @@ private:
     cauldron::ParameterSet*   m_pWorldGenButterflyParamSet = nullptr;
     ID3D12PipelineState*      m_pWorldGenButterflyPSO = nullptr;
 
+    // Dense grass compute pipeline (Phase 4 - two-stage generation)
+    cauldron::RootSignature*  m_pDenseGrassComputeRootSig = nullptr;
+    cauldron::ParameterSet*   m_pDenseGrassComputeParamSet = nullptr;
+    cauldron::PipelineObject* m_pGenerateDenseGrassPipeline = nullptr;
+    cauldron::PipelineObject* m_pFinalizeDetailedTileArgsPipeline = nullptr;
+    ID3D12CommandSignature*   m_pComputeCommandSig = nullptr;
+
+    // Dense grass mesh shader pipeline (Phase 4)
+    cauldron::RootSignature*  m_pWorldGenDenseGrassRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenDenseGrassParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenDenseGrassPSO = nullptr;
+
+    // Sparse grass mesh shader pipeline (Phase 4)
+    cauldron::RootSignature*  m_pWorldGenSparseGrassRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenSparseGrassParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenSparseGrassPSO = nullptr;
+
     // GPU Buffers
     cauldron::Buffer* m_pCounterBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomBuffer = nullptr;
@@ -204,6 +221,12 @@ private:
     cauldron::Buffer* m_pWorldGenBeeArgs = nullptr;
     cauldron::Buffer* m_pWorldGenButterflyBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenButterflyArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenDetailedTileBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenDetailedTileArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenDenseGrassBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenDenseGrassArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenSparseGrassBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenSparseGrassArgs = nullptr;
 
     // Deferred shading pipeline
     const cauldron::Texture*  m_pShadingOutput = nullptr;
