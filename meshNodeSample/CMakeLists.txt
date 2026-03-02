@@ -56,7 +56,8 @@ file(GLOB meshnodesample_src
 	${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 file(GLOB meshnodesample_shaders
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.hlsl)
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.hlsli)
 set_source_files_properties(${meshnodesample_shaders} PROPERTIES VS_TOOL_OVERRIDE "Text")
 copyCommand("${meshnodesample_shaders}" ${SHADER_OUTPUT})
 
