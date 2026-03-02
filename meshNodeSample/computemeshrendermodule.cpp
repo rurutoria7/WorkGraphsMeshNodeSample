@@ -88,6 +88,8 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenButterflyPSO) m_pWorldGenButterflyPSO->Release();
     if (m_pWorldGenDenseGrassPSO) m_pWorldGenDenseGrassPSO->Release();
     if (m_pWorldGenSparseGrassPSO) m_pWorldGenSparseGrassPSO->Release();
+    if (m_pWorldGenTreeSplinePSO) m_pWorldGenTreeSplinePSO->Release();
+    if (m_pWorldGenRockPSO) m_pWorldGenRockPSO->Release();
     if (m_pComputeCommandSig) m_pComputeCommandSig->Release();
     if (m_pWorldGenCommandSig)  m_pWorldGenCommandSig->Release();
     if (m_pWorldGenMeshParamSet)  delete m_pWorldGenMeshParamSet;
@@ -110,6 +112,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenDenseGrassRootSig)  delete m_pWorldGenDenseGrassRootSig;
     if (m_pWorldGenSparseGrassParamSet) delete m_pWorldGenSparseGrassParamSet;
     if (m_pWorldGenSparseGrassRootSig)  delete m_pWorldGenSparseGrassRootSig;
+    if (m_pWorldGenTreeSplineParamSet) delete m_pWorldGenTreeSplineParamSet;
+    if (m_pWorldGenTreeSplineRootSig)  delete m_pWorldGenTreeSplineRootSig;
+    if (m_pWorldGenRockParamSet)       delete m_pWorldGenRockParamSet;
+    if (m_pWorldGenRockRootSig)        delete m_pWorldGenRockRootSig;
     if (m_pClearCountersPipeline)    delete m_pClearCountersPipeline;
     if (m_pGenerateInstancesPipeline) delete m_pGenerateInstancesPipeline;
     if (m_pFinalizeArgsPipeline)     delete m_pFinalizeArgsPipeline;
@@ -134,6 +140,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     if (m_pWorldGenDenseGrassArgs)     delete m_pWorldGenDenseGrassArgs;
     if (m_pWorldGenSparseGrassBuffer)  delete m_pWorldGenSparseGrassBuffer;
     if (m_pWorldGenSparseGrassArgs)    delete m_pWorldGenSparseGrassArgs;
+    if (m_pWorldGenTreeSplineBuffer)   delete m_pWorldGenTreeSplineBuffer;
+    if (m_pWorldGenTreeSplineArgs)     delete m_pWorldGenTreeSplineArgs;
+    if (m_pWorldGenRockBuffer)         delete m_pWorldGenRockBuffer;
+    if (m_pWorldGenRockArgs)           delete m_pWorldGenRockArgs;
 
     // Stats readback buffer cleanup
     if (m_pCounterReadbackBuffer) m_pCounterReadbackBuffer->Release();
@@ -151,6 +161,8 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenButterflyPSO = nullptr;
     m_pWorldGenDenseGrassPSO = nullptr;
     m_pWorldGenSparseGrassPSO = nullptr;
+    m_pWorldGenTreeSplinePSO = nullptr;
+    m_pWorldGenRockPSO = nullptr;
     m_pComputeCommandSig = nullptr;
     m_pWorldGenCommandSig = nullptr;
     m_pWorldGenMeshParamSet = nullptr;
@@ -173,6 +185,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenDenseGrassRootSig = nullptr;
     m_pWorldGenSparseGrassParamSet = nullptr;
     m_pWorldGenSparseGrassRootSig = nullptr;
+    m_pWorldGenTreeSplineParamSet = nullptr;
+    m_pWorldGenTreeSplineRootSig = nullptr;
+    m_pWorldGenRockParamSet = nullptr;
+    m_pWorldGenRockRootSig = nullptr;
     m_pClearCountersPipeline = nullptr;
     m_pGenerateInstancesPipeline = nullptr;
     m_pFinalizeArgsPipeline = nullptr;
@@ -197,6 +213,10 @@ void ComputeMeshRenderModule::CleanupWorldGenPipeline()
     m_pWorldGenDenseGrassArgs = nullptr;
     m_pWorldGenSparseGrassBuffer = nullptr;
     m_pWorldGenSparseGrassArgs = nullptr;
+    m_pWorldGenTreeSplineBuffer = nullptr;
+    m_pWorldGenTreeSplineArgs = nullptr;
+    m_pWorldGenRockBuffer = nullptr;
+    m_pWorldGenRockArgs = nullptr;
 
     m_pCounterReadbackBuffer = nullptr;
 
@@ -529,6 +549,50 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenSparseGrassArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
     }
 
+    // Tree spline instance buffer (Phase 5)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenTreeSplineBuffer",
+            sizeof(TreeSplineInstanceData) * MAX_WORLDGEN_TREE_SPLINE_INSTANCES,
+            sizeof(TreeSplineInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenTreeSplineBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Tree spline indirect args buffer
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenTreeSplineArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenTreeSplineArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Rock instance buffer (Phase 5)
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenRockBuffer",
+            sizeof(RockInstanceData) * MAX_WORLDGEN_ROCK_INSTANCES,
+            sizeof(RockInstanceData),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenRockBuffer = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
+    // Rock indirect args buffer
+    {
+        BufferDesc bufDesc = BufferDesc::Data(
+            L"WorldGenRockArgs",
+            sizeof(DispatchMeshArguments),
+            sizeof(uint32_t),
+            0,
+            ResourceFlags::AllowUnorderedAccess);
+        m_pWorldGenRockArgs = Buffer::CreateBufferResource(&bufDesc, ResourceState::UnorderedAccess);
+    }
+
     // --- Compute Root Signature & Parameter Set ---
     // b0: CBV (EICBData)
     // u0: UAV (CounterBuffer - RWByteAddressBuffer)
@@ -550,6 +614,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
     // u16: UAV (SparseGrassIndirectArgs)
     // u17: UAV (DenseGrassInstances)
     // u18: UAV (DenseGrassIndirectArgs)
+    // u19: UAV (TreeSplineInstances)
+    // u20: UAV (TreeSplineIndirectArgs)
+    // u21: UAV (RockInstances)
+    // u22: UAV (RockIndirectArgs)
     {
         RootSignatureDesc rootSigDesc;
         rootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);  // b0
@@ -572,6 +640,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         rootSigDesc.AddBufferUAVSet(16, ShaderBindStage::Compute, 1);      // u16
         rootSigDesc.AddBufferUAVSet(17, ShaderBindStage::Compute, 1);      // u17
         rootSigDesc.AddBufferUAVSet(18, ShaderBindStage::Compute, 1);      // u18
+        rootSigDesc.AddBufferUAVSet(19, ShaderBindStage::Compute, 1);      // u19
+        rootSigDesc.AddBufferUAVSet(20, ShaderBindStage::Compute, 1);      // u20
+        rootSigDesc.AddBufferUAVSet(21, ShaderBindStage::Compute, 1);      // u21
+        rootSigDesc.AddBufferUAVSet(22, ShaderBindStage::Compute, 1);      // u22
 
         m_pWorldGenComputeRootSig = RootSignature::CreateRootSignature(L"WorldGenComputeRootSig", rootSigDesc);
 
@@ -597,6 +669,10 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenSparseGrassArgs, 16);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenDenseGrassBuffer, 17);
         m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenDenseGrassArgs, 18);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenTreeSplineBuffer, 19);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenTreeSplineArgs, 20);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenRockBuffer, 21);
+        m_pWorldGenComputeParamSet->SetBufferUAV(m_pWorldGenRockArgs, 22);
     }
 
     // --- Compute Pipelines (compiled by Cauldron's built-in shader compiler) ---
@@ -1247,7 +1323,141 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         d3dDevice->Release();
     }
 
-    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower + Bee + Butterfly + Grass)");
+    // --- Tree Spline Mesh Shader Root Signature & PSO (Phase 5) ---
+    // b0: CBV (EICBData)
+    // t0: SRV (TreeSplineInstanceBuffer)
+    {
+        RootSignatureDesc treeSplineRootSigDesc;
+        treeSplineRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        treeSplineRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        treeSplineRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenTreeSplineRootSig = RootSignature::CreateRootSignature(L"WorldGenTreeSplineRootSig", treeSplineRootSigDesc);
+
+        m_pWorldGenTreeSplineParamSet = ParameterSet::CreateParameterSet(m_pWorldGenTreeSplineRootSig);
+        m_pWorldGenTreeSplineParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenTreeSplineParamSet->SetBufferSRV(m_pWorldGenTreeSplineBuffer, 0);
+    }
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"tree_worldgen_ms.hlsl", L"ms_6_6", L"TreeWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile tree world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"tree_worldgen_ms.hlsl", L"ps_6_6", L"TreeWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile tree world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenTreeSplineRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // Splines need no culling
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenTreeSplinePSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    // --- Rock Mesh Shader Root Signature & PSO (Phase 5) ---
+    // b0: CBV (EICBData)
+    // t0: SRV (RockInstanceBuffer)
+    {
+        RootSignatureDesc rockRootSigDesc;
+        rockRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
+        rockRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        rockRootSigDesc.m_PipelineType = PipelineType::Graphics;
+
+        m_pWorldGenRockRootSig = RootSignature::CreateRootSignature(L"WorldGenRockRootSig", rockRootSigDesc);
+
+        m_pWorldGenRockParamSet = ParameterSet::CreateParameterSet(m_pWorldGenRockRootSig);
+        m_pWorldGenRockParamSet->SetRootConstantBufferResource(
+            GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
+        m_pWorldGenRockParamSet->SetBufferSRV(m_pWorldGenRockBuffer, 0);
+    }
+    {
+        ID3D12Device2* d3dDevice = nullptr;
+        GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
+
+        ShaderCompiler compiler;
+
+        IDxcBlob* msBlob = compiler.CompileShader(
+            L"rock_worldgen_ms.hlsl", L"ms_6_6", L"RockWorldGenMS");
+        CauldronAssert(ASSERT_CRITICAL, msBlob != nullptr, L"Failed to compile rock world-gen mesh shader");
+
+        IDxcBlob* psBlob = compiler.CompileShader(
+            L"rock_worldgen_ms.hlsl", L"ps_6_6", L"RockWorldGenPS");
+        CauldronAssert(ASSERT_CRITICAL, psBlob != nullptr, L"Failed to compile rock world-gen pixel shader");
+
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_pWorldGenRockRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
+        psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
+
+        psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        psoDesc.RasterizerState.FrontCounterClockwise = TRUE;
+        psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // Splines need no culling
+
+        psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
+        psoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        psoDesc.DSVFormat = GetDXGIFormat(m_pDepthTarget->GetFormat());
+
+        psoDesc.NumRenderTargets = 3;
+        psoDesc.RTVFormats[0] = GetDXGIFormat(m_pRenderTarget->GetFormat());
+        psoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        psoDesc.RTVFormats[2] = DXGI_FORMAT_R16G16_FLOAT;
+
+        psoDesc.SampleMask = UINT_MAX;
+        psoDesc.SampleDesc.Count = 1;
+        psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+
+        CD3DX12_PIPELINE_MESH_STATE_STREAM psoStream(psoDesc);
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {};
+        streamDesc.SizeInBytes = sizeof(psoStream);
+        streamDesc.pPipelineStateSubobjectStream = &psoStream;
+
+        HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenRockPSO));
+        CauldronThrowOnFail(hr);
+
+        msBlob->Release();
+        psBlob->Release();
+        d3dDevice->Release();
+    }
+
+    Log::Write(LOGLEVEL_INFO, L"World-Gen EI pipeline initialized (Mushroom + Terrain + Flower + Bee + Butterfly + Grass + Tree + Rock)");
 }
 
 // ==========================================
@@ -1479,6 +1689,10 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenDenseGrassArgs->GetResource()),
             Barrier::UAV(m_pWorldGenSparseGrassBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenSparseGrassArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenTreeSplineBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenTreeSplineArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenRockBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenRockArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -1506,6 +1720,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenButterflyBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenDetailedTileBuffer->GetResource()),
             Barrier::UAV(m_pWorldGenSparseGrassBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenTreeSplineBuffer->GetResource()),
+            Barrier::UAV(m_pWorldGenRockBuffer->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
     }
@@ -1630,6 +1846,8 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             Barrier::UAV(m_pWorldGenButterflyArgs->GetResource()),
             Barrier::UAV(m_pWorldGenDenseGrassArgs->GetResource()),
             Barrier::UAV(m_pWorldGenSparseGrassArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenTreeSplineArgs->GetResource()),
+            Barrier::UAV(m_pWorldGenRockArgs->GetResource()),
         };
         ResourceBarrier(pCmdList, _countof(uavBarriers), uavBarriers);
 
@@ -1664,6 +1882,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::IndirectArgument),
             Barrier::Transition(
                 m_pWorldGenSparseGrassArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenTreeSplineArgs->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::IndirectArgument),
+            Barrier::Transition(
+                m_pWorldGenRockArgs->GetResource(),
                 ResourceState::UnorderedAccess,
                 ResourceState::IndirectArgument),
         };
@@ -1704,6 +1930,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::NonPixelShaderResource),
             Barrier::Transition(
                 m_pWorldGenSparseGrassBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenTreeSplineBuffer->GetResource(),
+                ResourceState::UnorderedAccess,
+                ResourceState::NonPixelShaderResource),
+            Barrier::Transition(
+                m_pWorldGenRockBuffer->GetResource(),
                 ResourceState::UnorderedAccess,
                 ResourceState::NonPixelShaderResource),
             Barrier::Transition(
@@ -1807,6 +2041,30 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
             cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, flowerSparseArgsResource, 0, nullptr, 0);
         }
 
+        // --- TREE SPLINE (render after flowers, Phase 5) ---
+        {
+            m_pWorldGenTreeSplineParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenTreeSplineParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenTreeSplinePSO);
+
+            ID3D12Resource* treeSplineArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenTreeSplineArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, treeSplineArgsResource, 0, nullptr, 0);
+        }
+
+        // --- ROCK (render after trees, Phase 5) ---
+        {
+            m_pWorldGenRockParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
+            m_pWorldGenRockParamSet->Bind(pCmdList, nullptr);
+
+            cmdList6->SetPipelineState(m_pWorldGenRockPSO);
+
+            ID3D12Resource* rockArgsResource = const_cast<ID3D12Resource*>(
+                m_pWorldGenRockArgs->GetResource()->GetImpl()->DX12Resource());
+            cmdList6->ExecuteIndirect(m_pWorldGenCommandSig, 1, rockArgsResource, 0, nullptr, 0);
+        }
+
         // --- DENSE GRASS (render after flowers, < 80m) ---
         {
             m_pWorldGenDenseGrassParamSet->UpdateRootConstantBuffer(&meshCbInfo, 0);
@@ -1899,6 +2157,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 m_pWorldGenSparseGrassArgs->GetResource(),
                 ResourceState::IndirectArgument,
                 ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenTreeSplineArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenRockArgs->GetResource(),
+                ResourceState::IndirectArgument,
+                ResourceState::UnorderedAccess),
         };
         ResourceBarrier(pCmdList, _countof(argsTransitions), argsTransitions);
     }
@@ -1936,6 +2202,14 @@ void ComputeMeshRenderModule::ExecuteWorldGen(
                 ResourceState::UnorderedAccess),
             Barrier::Transition(
                 m_pWorldGenSparseGrassBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenTreeSplineBuffer->GetResource(),
+                ResourceState::NonPixelShaderResource,
+                ResourceState::UnorderedAccess),
+            Barrier::Transition(
+                m_pWorldGenRockBuffer->GetResource(),
                 ResourceState::NonPixelShaderResource,
                 ResourceState::UnorderedAccess),
             Barrier::Transition(

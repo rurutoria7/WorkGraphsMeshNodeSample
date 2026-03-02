@@ -207,6 +207,16 @@ private:
     cauldron::ParameterSet*   m_pWorldGenSparseGrassParamSet = nullptr;
     ID3D12PipelineState*      m_pWorldGenSparseGrassPSO = nullptr;
 
+    // Tree spline mesh shader pipeline (Phase 5)
+    cauldron::RootSignature*  m_pWorldGenTreeSplineRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenTreeSplineParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenTreeSplinePSO = nullptr;
+
+    // Rock mesh shader pipeline (Phase 5)
+    cauldron::RootSignature*  m_pWorldGenRockRootSig = nullptr;
+    cauldron::ParameterSet*   m_pWorldGenRockParamSet = nullptr;
+    ID3D12PipelineState*      m_pWorldGenRockPSO = nullptr;
+
     // GPU Buffers
     cauldron::Buffer* m_pCounterBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenMushroomBuffer = nullptr;
@@ -227,6 +237,10 @@ private:
     cauldron::Buffer* m_pWorldGenDenseGrassArgs = nullptr;
     cauldron::Buffer* m_pWorldGenSparseGrassBuffer = nullptr;
     cauldron::Buffer* m_pWorldGenSparseGrassArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenTreeSplineBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenTreeSplineArgs = nullptr;
+    cauldron::Buffer* m_pWorldGenRockBuffer = nullptr;
+    cauldron::Buffer* m_pWorldGenRockArgs = nullptr;
 
     // Deferred shading pipeline
     const cauldron::Texture*  m_pShadingOutput = nullptr;

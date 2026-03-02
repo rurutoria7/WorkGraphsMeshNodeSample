@@ -13,6 +13,9 @@
 // Groupshared chunk visibility flag (computed by thread 0)
 groupshared bool g_IsChunkVisible;
 
+// Groupshared terrain gradient estimate (for mountain biome tree clusters & rocks)
+groupshared int g_TerrainGradient;
+
 [numthreads(detailedTilesPerTile, detailedTilesPerTile, 1)]
 void GenerateInstancesCS(
     uint2 groupId       : SV_GroupID,        // tile index within dispatch grid
@@ -38,6 +41,7 @@ void GenerateInstancesCS(
     {
         AxisAlignedBoundingBox chunkBB = GetGridBoundingBox(chunkGridPos, chunkSize, -100, 300);
         g_IsChunkVisible = chunkBB.IsVisible(ComputeClipPlanes());
+        g_TerrainGradient = 0;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -138,6 +142,25 @@ void GenerateInstancesCS(
     }
 
     // ==========================================
+    // Terrain gradient estimation (for mountain biome)
+    // Border threads contribute to gradient estimate (matches biomes.hlsl MountainTile)
+    // ==========================================
+    {
+        const float2 tileCenterWorld = tileGridPos * tileSize + tileSize * 0.5;
+        const float3 tileCenterTerrainPos = GetTerrainPosition(tileCenterWorld);
+        const int2   detailedGridPos = tileGridPos * (int)detailedTilesPerTile + int2(groupThreadId);
+        const float2 threadWorld     = detailedGridPos * detailedTileSize;
+        const float3 threadCenter    = GetTerrainPosition(threadWorld + detailedTileSize * 0.5);
+
+        if (any(groupThreadId == 0) || any(groupThreadId == (detailedTilesPerTile - 1)))
+        {
+            const float3 towardsCenter = tileCenterTerrainPos - threadCenter;
+            InterlockedAdd(g_TerrainGradient, int(towardsCenter.y * 10.f));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // ==========================================
     // Tile-level frustum cull (matches WG ChunkGrid behavior in world.hlsl:157)
     // WG only sends visible tiles to biome nodes (hasTileOutput = tileBB.IsVisible)
     // ==========================================
@@ -210,6 +233,108 @@ void GenerateInstancesCS(
                     MushroomInstanceData inst;
                     inst.Position = float4(mushroomPos, 1.0);
                     g_MushroomInstances[idx] = inst;
+                }
+            }
+        }
+    }
+
+    // ==========================================
+    // Woodland Tree spline generation (Phase 5)
+    // Each tree generates 2-3 spline instances depending on type
+    // ==========================================
+
+    if (biome == 1) // woodland
+    {
+        int treeType;
+        float2 treePos;
+        bool hasTree = HasTree(detailedTileGridPos, treeType, treePos);
+
+        if (hasTree)
+        {
+            // Oak → 3 splines (trunk, branch, leaves), Pine → 2 splines (trunk, leaves)
+            const uint splineCount = (treeType == 0) ? 3 : 2;
+
+            uint baseIdx;
+            g_Counters.InterlockedAdd(COUNTER_TREE_SPLINE * 4, splineCount, baseIdx);
+
+            for (uint s = 0; s < splineCount; ++s)
+            {
+                uint idx = baseIdx + s;
+                if (idx < MAX_WORLDGEN_TREE_SPLINE_INSTANCES)
+                {
+                    TreeSplineInstanceData inst;
+                    inst.Position    = treePos;
+                    inst.TreeType    = (uint)treeType;
+                    inst.SplineIndex = s;
+                    g_TreeSplineInstances[idx] = inst;
+                }
+            }
+        }
+    }
+
+    // ==========================================
+    // Mountain Tree cluster + Rock generation (Phase 5)
+    // Based on biomes.hlsl MountainTile
+    // ==========================================
+
+    if (biome == 0) // mountain
+    {
+        // Tree cluster output (per-tile decision, low linearThreadId threads)
+        {
+            const uint linearThreadId = groupThreadId.x + groupThreadId.y * detailedTilesPerTile;
+            const uint seed = CombineSeed(asuint(tileGridPos.x), asuint(tileGridPos.y));
+
+            const bool hasTreeCluster = (g_TerrainGradient < 0) && (Random(seed, 97834) > 0.55);
+            const uint treeCount      = hasTreeCluster ? (uint)round(lerp(5, 10, Random(seed, 5614))) : 0;
+
+            if (linearThreadId < treeCount)
+            {
+                const float2 tileCenterWorld = tileGridPos * tileSize + tileSize * 0.5;
+                const float3 tileCenterTerrain = GetTerrainPosition(tileCenterWorld);
+
+                const float  angle  = linearThreadId * (1.5f + Random(seed, 8437));
+                const float  radius = linearThreadId * (1.f + Random(seed, 4742));
+                const float2 offset = float2(sin(angle), cos(angle)) * radius;
+
+                const float2 pinePosXZ = tileCenterTerrain.xz + offset;
+
+                // Pine tree → 2 splines (trunk + leaves)
+                uint baseIdx;
+                g_Counters.InterlockedAdd(COUNTER_TREE_SPLINE * 4, 2, baseIdx);
+
+                for (uint s = 0; s < 2; ++s)
+                {
+                    uint idx = baseIdx + s;
+                    if (idx < MAX_WORLDGEN_TREE_SPLINE_INSTANCES)
+                    {
+                        TreeSplineInstanceData inst;
+                        inst.Position    = pinePosXZ;
+                        inst.TreeType    = 1;  // Pine
+                        inst.SplineIndex = s;
+                        g_TreeSplineInstances[idx] = inst;
+                    }
+                }
+            }
+        }
+
+        // Rock output (per-detailed-tile decision)
+        {
+            const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
+            const float3 terrainNormal = GetTerrainNormal(detailedTileWorldPos);
+
+            const bool hasRockOutput =
+                (abs(g_TerrainGradient) < 500) && (Random(seed, 7982) > 0.75) && (terrainNormal.y > 0.65);
+
+            if (hasRockOutput)
+            {
+                uint idx;
+                g_Counters.InterlockedAdd(COUNTER_ROCK * 4, 1, idx);
+
+                if (idx < MAX_WORLDGEN_ROCK_INSTANCES)
+                {
+                    RockInstanceData inst;
+                    inst.Position = float4(detailedTileCenter.x, 0, detailedTileCenter.z, 0);
+                    g_RockInstances[idx] = inst;
                 }
             }
         }

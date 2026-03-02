@@ -91,4 +91,20 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     g_SparseGrassIndirectArgs[0].ThreadGroupCountX = sparseGrassCount;
     g_SparseGrassIndirectArgs[0].ThreadGroupCountY = 8;
     g_SparseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read tree spline count, clamped to max (Phase 5)
+    uint treeSplineCount = min(g_Counters.Load(COUNTER_TREE_SPLINE * 4), MAX_WORLDGEN_TREE_SPLINE_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per spline instance
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountX = treeSplineCount;
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountY = 1;
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Read rock count, clamped to max (Phase 5)
+    uint rockCount = min(g_Counters.Load(COUNTER_ROCK * 4), MAX_WORLDGEN_ROCK_INSTANCES);
+
+    // Write DispatchMesh args: one thread group per rock instance
+    g_RockIndirectArgs[0].ThreadGroupCountX = rockCount;
+    g_RockIndirectArgs[0].ThreadGroupCountY = 1;
+    g_RockIndirectArgs[0].ThreadGroupCountZ = 1;
 }

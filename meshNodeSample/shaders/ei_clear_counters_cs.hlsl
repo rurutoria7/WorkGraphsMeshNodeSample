@@ -59,4 +59,14 @@ void ClearCountersCS(uint3 dtid : SV_DispatchThreadID)
     g_DenseGrassIndirectArgs[0].ThreadGroupCountX = 0;
     g_DenseGrassIndirectArgs[0].ThreadGroupCountY = 1;
     g_DenseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear tree spline indirect args (Phase 5)
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountX = 0;
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountY = 1;
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountZ = 1;
+
+    // Clear rock indirect args (Phase 5)
+    g_RockIndirectArgs[0].ThreadGroupCountX = 0;
+    g_RockIndirectArgs[0].ThreadGroupCountY = 1;
+    g_RockIndirectArgs[0].ThreadGroupCountZ = 1;
 }

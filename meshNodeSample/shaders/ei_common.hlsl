@@ -51,7 +51,9 @@ cbuffer EICBData : register(b0)
 #define COUNTER_DETAILED_TILE 7  // Intermediate tiles for dense grass CS
 #define COUNTER_DENSE_GRASS   8  // Dense grass instances (< 80m)
 #define COUNTER_SPARSE_GRASS  9  // Sparse grass instances (80-250m)
-#define COUNTER_COUNT         10
+#define COUNTER_TREE_SPLINE   10 // All tree spline instances (trunk + branch + leaves)
+#define COUNTER_ROCK          11 // Rock instances
+#define COUNTER_COUNT         12
 
 // Max world-gen instances per type
 // EXPERIMENT: Increased from 8192 to 65536 for EI vs WG performance comparison
@@ -64,6 +66,8 @@ cbuffer EICBData : register(b0)
 #define MAX_WORLDGEN_DETAILED_TILES      16384  // Intermediate tiles for dense grass generation
 #define MAX_WORLDGEN_DENSE_GRASS_INSTANCES  1048576  // Dense grass (< 80m), 1M instances (32 MB)
 #define MAX_WORLDGEN_SPARSE_GRASS_INSTANCES 16384   // Sparse grass (80-250m)
+#define MAX_WORLDGEN_TREE_SPLINE_INSTANCES  65536   // Tree spline instances (trunk+branch+leaves)
+#define MAX_WORLDGEN_ROCK_INSTANCES         16384   // Rock instances
 #define DENSE_GRASS_DISPATCH_DIM            1024    // DispatchMesh per-dim limit for dense grass 2D dispatch
 
 // World grid definitions (DO NOT CHANGE - must match common.hlsl)
@@ -162,6 +166,20 @@ struct DispatchArguments
     uint ThreadGroupCountZ;
 };
 
+// Per-instance data for Tree Spline (Phase 5)
+struct TreeSplineInstanceData
+{
+    float2 Position;        // XZ world position of tree base
+    uint   TreeType;        // 0 = Oak, 1 = Pine
+    uint   SplineIndex;     // 0 = trunk, 1 = branch (oak) / leaves (pine), 2 = leaves (oak)
+};
+
+// Per-instance data for Rock (Phase 5)
+struct RockInstanceData
+{
+    float4 Position;        // xyz = world position
+};
+
 // Per-instance data for Terrain Tile (Phase 6 - LOD-aware)
 // Each tile = one mesh shader thread group
 struct TerrainTileInstanceData
@@ -206,6 +224,10 @@ RWStructuredBuffer<SparseGrassInstanceData>  g_SparseGrassInstances      : regis
 RWStructuredBuffer<DispatchMeshArguments>    g_SparseGrassIndirectArgs   : register(u16);
 RWStructuredBuffer<DenseGrassInstanceData>   g_DenseGrassInstances       : register(u17);
 RWStructuredBuffer<DispatchMeshArguments>    g_DenseGrassIndirectArgs    : register(u18);
+RWStructuredBuffer<TreeSplineInstanceData>   g_TreeSplineInstances       : register(u19);
+RWStructuredBuffer<DispatchMeshArguments>    g_TreeSplineIndirectArgs    : register(u20);
+RWStructuredBuffer<RockInstanceData>         g_RockInstances             : register(u21);
+RWStructuredBuffer<DispatchMeshArguments>    g_RockIndirectArgs          : register(u22);
 
 // ==========================================
 // Common accessor functions
@@ -244,6 +266,21 @@ float GetWindStrength()
 float GetWindDirection()
 {
     return WindDirection;
+}
+
+// ==========================================
+// Wind offset (from common.hlsl)
+// ==========================================
+
+float3 GetWindOffset(in const float2 pos, in const float time)
+{
+    float posOnSineWave = cos(GetWindDirection()) * pos.x - sin(GetWindDirection()) * pos.y;
+
+    float t     = 0.007 * time + posOnSineWave + 4 * PerlinNoise2D(0.1 * pos);
+    float windx = 2 * sin(.5 * t);
+    float windz = 1 * sin(1. * t);
+
+    return 0.04 * float3(windx, 0, windz);
 }
 
 // ==========================================
