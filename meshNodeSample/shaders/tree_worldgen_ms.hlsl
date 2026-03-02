@@ -1,9 +1,9 @@
 // Tree World-Gen Mesh Shader (Phase 5)
 // Ported from tree.hlsl (Work Graph GenerateOakTree/GeneratePineTree nodes)
 //
-// Each thread group renders one tree spline instance.
-// Reads TreeSplineInstanceData from SRV, generates control points based on
-// TreeType (0=Oak, 1=Pine) and SplineIndex, then renders via spline_common.hlsli.
+// Uses Amplification Shader to handle >65535 spline instances.
+// AS dispatches batches of TREE_SPLINE_AS_BATCH_SIZE MS groups.
+// Each MS group renders one tree spline instance via spline_common.hlsli.
 
 #include "ei_common.hlsl"
 #include "spline_common.hlsli"
@@ -11,12 +11,24 @@
 // Instance buffer (SRV for mesh shader)
 StructuredBuffer<TreeSplineInstanceData> g_Instances : register(t0);
 
+// Counter buffer (SRV for amplification shader to read total count)
+ByteAddressBuffer g_CountersSRV : register(t1);
+
 // G-Buffer output
 struct DeferredPixelShaderOutput
 {
     float4 baseColor : SV_Target0;
     float4 normal : SV_Target1;
     float2 motion : SV_Target2;
+};
+
+// ==========================================
+// Amplification Shader payload
+// ==========================================
+
+struct TreeSplinePayload
+{
+    uint baseIndex;
 };
 
 // ==========================================
@@ -258,6 +270,25 @@ SplineData GeneratePineLeaves(in float2 basePositionXZ)
 }
 
 // ==========================================
+// Amplification Shader
+// ==========================================
+
+[NumThreads(1, 1, 1)]
+void TreeWorldGenAS(uint gid : SV_GroupID)
+{
+    TreeSplinePayload payload = (TreeSplinePayload)0;
+
+    uint totalCount = min(g_CountersSRV.Load(COUNTER_TREE_SPLINE * 4), MAX_WORLDGEN_TREE_SPLINE_INSTANCES);
+
+    payload.baseIndex = gid * TREE_SPLINE_AS_BATCH_SIZE;
+
+    uint remaining = (totalCount > payload.baseIndex) ? (totalCount - payload.baseIndex) : 0;
+    uint batchCount = min(remaining, (uint)TREE_SPLINE_AS_BATCH_SIZE);
+
+    DispatchMesh(batchCount, 1, 1, payload);
+}
+
+// ==========================================
 // Mesh Shader Entry Point
 // ==========================================
 
@@ -266,16 +297,18 @@ SplineData GeneratePineLeaves(in float2 basePositionXZ)
 void TreeWorldGenMS(
     uint gid      : SV_GroupID,
     uint threadId : SV_GroupThreadID,
+    in payload TreeSplinePayload p,
     out indices uint3              tris[numOutputTrianglesLimit],
     out vertices SplineVertexOutput verts[numOutputVerticesLimit])
 {
-    TreeSplineInstanceData inst = g_Instances[gid];
+    uint instanceIdx = p.baseIndex + gid;
+    TreeSplineInstanceData inst = g_Instances[instanceIdx];
 
+    // Generate spline based on tree type and spline index
     SplineData spline;
-
     if (inst.TreeType == 0)
     {
-        // Oak tree
+        // Oak: 3 splines (trunk=0, branch=1, leaves=2)
         if (inst.SplineIndex == 0)
             spline = GenerateOakTrunk(inst.Position);
         else if (inst.SplineIndex == 1)
@@ -285,7 +318,7 @@ void TreeWorldGenMS(
     }
     else
     {
-        // Pine tree
+        // Pine: 2 splines (trunk=0, leaves=1)
         if (inst.SplineIndex == 0)
             spline = GeneratePineTrunk(inst.Position);
         else
@@ -297,7 +330,7 @@ void TreeWorldGenMS(
 }
 
 // ==========================================
-// Pixel Shader (shared with Rock)
+// Pixel Shader
 // ==========================================
 
 DeferredPixelShaderOutput TreeWorldGenPS(SplineVertexOutput input)

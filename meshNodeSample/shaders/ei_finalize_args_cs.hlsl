@@ -93,10 +93,10 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     g_SparseGrassIndirectArgs[0].ThreadGroupCountZ = 1;
 
     // Read tree spline count, clamped to max (Phase 5)
+    // Uses Amplification Shader: dispatch AS groups, each handles TREE_SPLINE_AS_BATCH_SIZE MS groups
     uint treeSplineCount = min(g_Counters.Load(COUNTER_TREE_SPLINE * 4), MAX_WORLDGEN_TREE_SPLINE_INSTANCES);
 
-    // Write DispatchMesh args: one thread group per spline instance
-    g_TreeSplineIndirectArgs[0].ThreadGroupCountX = treeSplineCount;
+    g_TreeSplineIndirectArgs[0].ThreadGroupCountX = (treeSplineCount + TREE_SPLINE_AS_BATCH_SIZE - 1) / TREE_SPLINE_AS_BATCH_SIZE;
     g_TreeSplineIndirectArgs[0].ThreadGroupCountY = 1;
     g_TreeSplineIndirectArgs[0].ThreadGroupCountZ = 1;
 
