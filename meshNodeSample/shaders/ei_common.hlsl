@@ -66,8 +66,9 @@ cbuffer EICBData : register(b0)
 #define MAX_WORLDGEN_DETAILED_TILES      16384  // Intermediate tiles for dense grass generation
 #define MAX_WORLDGEN_DENSE_GRASS_INSTANCES  1048576  // Dense grass (< 80m), 1M instances (32 MB)
 #define MAX_WORLDGEN_SPARSE_GRASS_INSTANCES 16384   // Sparse grass (80-250m)
-#define MAX_WORLDGEN_TREE_SPLINE_INSTANCES  65536   // Tree spline instances (trunk+branch+leaves)
+#define MAX_WORLDGEN_TREE_SPLINE_INSTANCES  262144  // Tree spline instances (trunk+branch+leaves), needs AS for >65535
 #define MAX_WORLDGEN_ROCK_INSTANCES         16384   // Rock instances
+#define TREE_SPLINE_AS_BATCH_SIZE           128     // AS dispatches up to 128 MS groups per batch
 #define DENSE_GRASS_DISPATCH_DIM            1024    // DispatchMesh per-dim limit for dense grass 2D dispatch
 
 // World grid definitions (DO NOT CHANGE - must match common.hlsl)
