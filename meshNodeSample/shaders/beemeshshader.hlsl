@@ -109,6 +109,11 @@ void BeeMeshShader(
 
     SetMeshOutputCounts(vertexCount, triangleCount);
 
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].beeCount, 1);
+    }
+
     const float3 patchCenter = inputRecord.Get().position[gid];
     const int    seed        = CombineSeed(asuint(patchCenter.x), asuint(patchCenter.z));
 

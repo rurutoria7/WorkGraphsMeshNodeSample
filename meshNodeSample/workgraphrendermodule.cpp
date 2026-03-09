@@ -77,6 +77,18 @@ WorkGraphRenderModule::~WorkGraphRenderModule()
     if (m_pWorkGraphBackingMemoryBuffer)
         delete m_pWorkGraphBackingMemoryBuffer;
 
+    // Delete statistics
+    if (m_pClearStatsPipeline)
+        delete m_pClearStatsPipeline;
+    if (m_pClearStatsRootSignature)
+        delete m_pClearStatsRootSignature;
+    if (m_pClearStatsParameterSet)
+        delete m_pClearStatsParameterSet;
+    if (m_pStatisticsBuffer)
+        delete m_pStatisticsBuffer;
+    if (m_pStatisticsReadbackBuffer)
+        m_pStatisticsReadbackBuffer->Release();
+
     // Delete shading pipeline
     if (m_pShadingPipeline)
         delete m_pShadingPipeline;
@@ -91,6 +103,7 @@ void WorkGraphRenderModule::Init(const json& initData)
     InitTextures();
     InitWorkGraphProgram();
     InitShadingPipeline();
+    InitClearStatisticsPipeline();
 
     cauldron::UISection uiSection = {};
     uiSection.SectionName         = "Procedural Generation";
@@ -124,6 +137,50 @@ void WorkGraphRenderModule::Execute(double deltaTime, cauldron::CommandList* pCm
     {
         width  = resInfo.RenderWidth;
         height = resInfo.RenderHeight;
+    }
+
+    // Read back statistics from previous frame
+    if (m_StatisticsReadbackPending)
+    {
+        void* pData = nullptr;
+        D3D12_RANGE readRange = {0, sizeof(MeshStatistics)};
+        HRESULT hr = m_pStatisticsReadbackBuffer->Map(0, &readRange, &pData);
+        if (SUCCEEDED(hr) && pData)
+        {
+            memcpy(&m_CurrentStatistics, pData, sizeof(MeshStatistics));
+            D3D12_RANGE writeRange = {0, 0};
+            m_pStatisticsReadbackBuffer->Unmap(0, &writeRange);
+        }
+        m_StatisticsReadbackPending = false;
+    }
+
+    // Log statistics every 60 frames
+    m_StatisticsFrameCounter++;
+    if (m_StatisticsFrameCounter >= 60)
+    {
+        m_StatisticsFrameCounter = 0;
+        const double fps = (deltaTime > 0.0) ? (1.0 / deltaTime) : 0.0;
+        Log::Write(LOGLEVEL_TRACE,
+            L"[WG Stats] FPS: %.1f, Mushroom: %u, Terrain: %u, Flower: %u/%u, "
+            L"Bee: %u, Butterfly: %u, DenseGrass: %u, SparseGrass: %u, "
+            L"Spline: %u",
+            fps,
+            m_CurrentStatistics.mushroomCount,
+            m_CurrentStatistics.terrainCount,
+            m_CurrentStatistics.flowerCount,
+            m_CurrentStatistics.flowerSparseCount,
+            m_CurrentStatistics.beeCount,
+            m_CurrentStatistics.butterflyCount,
+            m_CurrentStatistics.denseGrassCount,
+            m_CurrentStatistics.sparseGrassCount,
+            m_CurrentStatistics.splineCount);
+    }
+
+    // Clear statistics buffer
+    {
+        m_pClearStatsParameterSet->Bind(pCmdList, m_pClearStatsPipeline);
+        SetPipelineState(pCmdList, m_pClearStatsPipeline);
+        Dispatch(pCmdList, 1, 1, 1);
     }
 
     {
@@ -214,6 +271,27 @@ void WorkGraphRenderModule::Execute(double deltaTime, cauldron::CommandList* pCm
         ResourceBarrier(pCmdList, static_cast<uint32_t>(barriers.size()), barriers.data());
     }
 
+    // Copy statistics to readback buffer
+    {
+        Barrier barrier = Barrier::Transition(m_pStatisticsBuffer->GetResource(),
+                                              ResourceState::UnorderedAccess,
+                                              ResourceState::CopySource);
+        ResourceBarrier(pCmdList, 1, &barrier);
+
+        ID3D12GraphicsCommandList* d3dCmdList = pCmdList->GetImpl()->DX12CmdList();
+        d3dCmdList->CopyBufferRegion(
+            m_pStatisticsReadbackBuffer, 0,
+            const_cast<ID3D12Resource*>(m_pStatisticsBuffer->GetResource()->GetImpl()->DX12Resource()), 0,
+            sizeof(MeshStatistics));
+
+        barrier = Barrier::Transition(m_pStatisticsBuffer->GetResource(),
+                                      ResourceState::CopySource,
+                                      ResourceState::UnorderedAccess);
+        ResourceBarrier(pCmdList, 1, &barrier);
+
+        m_StatisticsReadbackPending = true;
+    }
+
     {
         GPUScopedProfileCapture shadingMarker(pCmdList, L"Shading");
 
@@ -277,14 +355,46 @@ void WorkGraphRenderModule::InitWorkGraphProgram()
     // Create root signature for work graph
     RootSignatureDesc workGraphRootSigDesc;
     workGraphRootSigDesc.AddConstantBufferView(0, ShaderBindStage::Compute, 1);
+    workGraphRootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);
     // Work graphs with mesh nodes use graphics root signature instead of compute root signature
     workGraphRootSigDesc.m_PipelineType = PipelineType::Graphics;
 
     m_pWorkGraphRootSignature = RootSignature::CreateRootSignature(L"MeshNodeSample_WorkGraphRootSignature", workGraphRootSigDesc);
 
+    // Create statistics buffer
+    {
+        BufferDesc statsBufferDesc = BufferDesc::Data(L"MeshNodeSample_StatisticsBuffer",
+                                                       sizeof(MeshStatistics),
+                                                       1,
+                                                       0,
+                                                       ResourceFlags::AllowUnorderedAccess);
+        m_pStatisticsBuffer = Buffer::CreateBufferResource(&statsBufferDesc, ResourceState::UnorderedAccess);
+
+        // Create readback buffer using D3D12 directly
+        ID3D12Device* d3dDev = GetDevice()->GetImpl()->DX12Device();
+
+        D3D12_HEAP_PROPERTIES heapProps = {};
+        heapProps.Type = D3D12_HEAP_TYPE_READBACK;
+
+        D3D12_RESOURCE_DESC rbDesc = {};
+        rbDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rbDesc.Width = sizeof(MeshStatistics);
+        rbDesc.Height = 1;
+        rbDesc.DepthOrArraySize = 1;
+        rbDesc.MipLevels = 1;
+        rbDesc.SampleDesc.Count = 1;
+        rbDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+        CauldronThrowOnFail(d3dDev->CreateCommittedResource(
+            &heapProps, D3D12_HEAP_FLAG_NONE, &rbDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+            IID_PPV_ARGS(&m_pStatisticsReadbackBuffer)));
+    }
+
     // Create parameter set for root signature
     m_pWorkGraphParameterSet = ParameterSet::CreateParameterSet(m_pWorkGraphRootSignature);
     m_pWorkGraphParameterSet->SetRootConstantBufferResource(GetDynamicBufferPool()->GetResource(), sizeof(WorkGraphCBData), 0);
+    m_pWorkGraphParameterSet->SetBufferUAV(m_pStatisticsBuffer, 0);
 
     // Get D3D12 device
     // CreateStateObject is only available on ID3D12Device9
@@ -535,4 +645,21 @@ void WorkGraphRenderModule::InitShadingPipeline()
     m_pShadingParameterSet->SetTextureSRV(m_pGBufferColorOutput, ViewDimension::Texture2D, 0);
     m_pShadingParameterSet->SetTextureSRV(m_pGBufferNormalOutput, ViewDimension::Texture2D, 1);
     m_pShadingParameterSet->SetTextureUAV(m_pShadingOutput, ViewDimension::Texture2D, 0);
+}
+
+void WorkGraphRenderModule::InitClearStatisticsPipeline()
+{
+    RootSignatureDesc clearStatsRootSigDesc;
+    clearStatsRootSigDesc.AddBufferUAVSet(0, ShaderBindStage::Compute, 1);
+
+    m_pClearStatsRootSignature = RootSignature::CreateRootSignature(L"MeshNodeSample_ClearStatsRootSignature", clearStatsRootSigDesc);
+
+    PipelineDesc clearStatsPsoDesc;
+    clearStatsPsoDesc.SetRootSignature(m_pClearStatsRootSignature);
+    clearStatsPsoDesc.AddShaderDesc(ShaderBuildDesc::Compute(L"clearstatistics.hlsl", L"MainCS", ShaderModel::SM6_0));
+
+    m_pClearStatsPipeline = PipelineObject::CreatePipelineObject(L"MeshNodeSample_ClearStatsPipeline", clearStatsPsoDesc);
+
+    m_pClearStatsParameterSet = ParameterSet::CreateParameterSet(m_pClearStatsRootSignature);
+    m_pClearStatsParameterSet->SetBufferUAV(m_pStatisticsBuffer, 0);
 }

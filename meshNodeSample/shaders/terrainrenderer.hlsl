@@ -87,6 +87,11 @@ void TerrainMeshShader(
 
     SetMeshOutputCounts(vertexCount, primitiveCount);
 
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].terrainCount, 1);
+    }
+
     const int2 tile = record.chunkGridPosition * baseThreadGroupsPerChunkAxis + int2(gid.xy) * threadGroupIdScale;
 
     const bool4 localLevelOfDetailTransition =

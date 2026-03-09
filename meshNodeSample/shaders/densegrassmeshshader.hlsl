@@ -132,6 +132,11 @@ void DenseGrassMeshShader(
 
     SetMeshOutputCounts(vertexCount, triangleCount);
 
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].denseGrassCount, 1);
+    }
+
     const int vertId = gtid;
     if (vertId < vertexCount) {
         const int bladeId     = (vertId / numGrassBladeVertices) + threadGroupBladeOffset;

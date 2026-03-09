@@ -37,6 +37,21 @@ struct WorkGraphCBData {
     float    WindStrength;
     float    WindDirection;
 };
+
+struct MeshStatistics {
+    uint32_t totalVertices;
+    uint32_t totalIndices;
+    uint32_t mushroomCount;
+    uint32_t terrainCount;
+    uint32_t flowerCount;
+    uint32_t flowerSparseCount;
+    uint32_t beeCount;
+    uint32_t butterflyCount;
+    uint32_t denseGrassCount;
+    uint32_t sparseGrassCount;
+    uint32_t splineCount;
+    uint32_t padding;
+};
 #else
 cbuffer WorkGraphCBData : register(b0)
 {
@@ -50,4 +65,19 @@ cbuffer WorkGraphCBData : register(b0)
     float  WindStrength;
     float  WindDirection;
 }
+
+struct MeshStatistics {
+    uint totalVertices;
+    uint totalIndices;
+    uint mushroomCount;
+    uint terrainCount;
+    uint flowerCount;
+    uint flowerSparseCount;
+    uint beeCount;
+    uint butterflyCount;
+    uint denseGrassCount;
+    uint sparseGrassCount;
+    uint splineCount;
+    uint padding;
+};
 #endif  // __cplusplus

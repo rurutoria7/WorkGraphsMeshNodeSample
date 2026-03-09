@@ -22,6 +22,18 @@
 #pragma once
 
 #include "core/components/cameracomponent.h"
+#include "misc/math.h"
+
+// Camera preset structure
+struct CameraPreset {
+    const char*  Name;
+    Vec4         Position;
+    float        Yaw;
+    float        Pitch;
+};
+
+static const int NUM_CAMERA_PRESETS = 9;
+extern const CameraPreset g_CameraPresets[NUM_CAMERA_PRESETS];
 
 class MeshNodeSampleCameraComponent : public cauldron::CameraComponent
 {
@@ -29,6 +41,13 @@ public:
     MeshNodeSampleCameraComponent(cauldron::Entity* pOwner, cauldron::ComponentData* pData, cauldron::CameraComponentMgr* pManager);
 
     void Update(double deltaTime) override;
+
+    void TeleportToPreset(int presetIndex);
+    void PrintCurrentState();
+
+private:
+    bool m_NumberKeyProcessed[9] = {false};
+    bool m_PrintKeyProcessed = false;
 };
 
 void InitCameraEntity(void*);

@@ -25,6 +25,22 @@
 #include "core/framework.h"
 #include "core/inputmanager.h"
 #include "core/scene.h"
+#include "misc/log.h"
+
+using namespace cauldron;
+
+// Camera presets - adjust positions as needed
+const CameraPreset g_CameraPresets[NUM_CAMERA_PRESETS] = {
+    {"Overview",       Vec4(-32.69f, 400.0f, 62.68f, 0.f), 1.482f, 0.560f},
+    {"View 2",         Vec4(74.68f, 17.76f, 180.09f, 0.f), 2.944f, 0.0f},
+    {"Mushroom Close", Vec4(50.0f, 5.0f, 50.0f, 0.f), 0.785f, 0.0f},
+    {"Terrain View",   Vec4(-100.0f, 80.0f, 100.0f, 0.f), -0.785f, -0.3f},
+    {"View 5",         Vec4(200.0f, 30.0f, -50.0f, 0.f), 1.57f, 0.0f},
+    {"View 6",         Vec4(-50.0f, 20.0f, -100.0f, 0.f), -1.57f, 0.0f},
+    {"View 7",         Vec4(100.0f, 100.0f, 100.0f, 0.f), 0.785f, -0.5f},
+    {"View 8",         Vec4(0.0f, 10.0f, 200.0f, 0.f), 3.14f, 0.0f},
+    {"View 9",         Vec4(-200.0f, 50.0f, 0.0f, 0.f), -1.57f, -0.2f},
+};
 
 MeshNodeSampleCameraComponent::MeshNodeSampleCameraComponent(cauldron::Entity* pOwner, cauldron::ComponentData* pData, cauldron::CameraComponentMgr* pManager)
     : CameraComponent(pOwner, pData, pManager)
@@ -75,6 +91,29 @@ void MeshNodeSampleCameraComponent::Update(double deltaTime)
             m_Yaw -= inputState.GetMouseAxisDelta(Mouse_XAxis) / 500.f;
             m_Pitch += inputState.GetMouseAxisDelta(Mouse_YAxis) / 500.f;
             hasRotation = true;
+        }
+
+        // Number keys 1-9 for camera presets
+        for (int i = 0; i < 9; ++i) {
+            KeyboardInputMappings key = static_cast<KeyboardInputMappings>(Key_1 + i);
+            if (inputState.GetKeyState(key)) {
+                if (!m_NumberKeyProcessed[i]) {
+                    TeleportToPreset(i);
+                    m_NumberKeyProcessed[i] = true;
+                }
+            } else {
+                m_NumberKeyProcessed[i] = false;
+            }
+        }
+
+        // P key to print current camera state
+        if (inputState.GetKeyState(Key_P)) {
+            if (!m_PrintKeyProcessed) {
+                PrintCurrentState();
+                m_PrintKeyProcessed = true;
+            }
+        } else {
+            m_PrintKeyProcessed = false;
         }
 
         // If hitting the 'r' key or back button on game pad, reset camera to original transform
@@ -177,4 +216,30 @@ void InitCameraEntity(void*)
     pContentBlock->ActiveCamera = pCameraDataBlock->pEntity;
 
     GetContentManager()->StartManagingContent(L"MeshNodeDemoCameraEntities", pContentBlock, false);
+}
+
+void MeshNodeSampleCameraComponent::TeleportToPreset(int presetIndex)
+{
+    if (presetIndex < 0 || presetIndex >= NUM_CAMERA_PRESETS)
+        return;
+
+    const CameraPreset& preset = g_CameraPresets[presetIndex];
+    m_Yaw   = preset.Yaw;
+    m_Pitch = preset.Pitch;
+    Vec4 polarVector = PolarToVector(m_Yaw, m_Pitch);
+    LookAt(preset.Position, preset.Position - 10.0f * polarVector);
+    UpdateMatrices();
+    m_Dirty = true;
+
+    Log::Write(LOGLEVEL_INFO, L"Camera: Teleported to preset %d (%S)", presetIndex + 1, preset.Name);
+}
+
+void MeshNodeSampleCameraComponent::PrintCurrentState()
+{
+    const Vec4& pos = GetCameraTranslation();
+    float x = pos.getX();
+    float y = pos.getY();
+    float z = pos.getZ();
+    Log::Write(LOGLEVEL_INFO, L"Camera: Pos(%.2f, %.2f, %.2f), Yaw=%.3f, Pitch=%.3f",
+               (double)x, (double)y, (double)z, (double)m_Yaw, (double)m_Pitch);
 }

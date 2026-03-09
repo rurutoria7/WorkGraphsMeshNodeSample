@@ -25,6 +25,9 @@
 #include "utils.hlsl"
 #include "heightmap.hlsl"
 
+// Statistics buffer for counting mesh shader dispatches
+RWStructuredBuffer<MeshStatistics> g_StatisticsBuffer : register(u0);
+
 // ==================
 // Constants
 

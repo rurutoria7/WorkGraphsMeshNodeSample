@@ -145,6 +145,11 @@ void SplineMeshShader(
     
     SetMeshOutputCounts(vertexOutputCount, primitiveOutputCount);
 
+    if (threadId == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].splineCount, 1);
+    }
+
     if (threadId < vertexOutputCount) {
         TransformedVertex vertex;
 

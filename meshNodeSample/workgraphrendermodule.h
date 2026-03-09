@@ -27,6 +27,9 @@
 // d3dx12 for work graphs
 #include "d3dx12/d3dx12.h"
 
+// common files with shaders
+#include "shaders/workgraphcommon.h"
+
 // Forward declaration of Cauldron classes
 namespace cauldron
 {
@@ -72,6 +75,10 @@ private:
      * @brief   Create and initialize the shading compute pipeline.
      */
     void InitShadingPipeline();
+    /**
+     * @brief   Create and initialize the clear statistics compute pipeline.
+     */
+    void InitClearStatisticsPipeline();
 
     // time variable for shader animations in milliseconds
     uint32_t m_shaderTime = 0;
@@ -96,6 +103,16 @@ private:
     D3D12_SET_PROGRAM_DESC m_WorkGraphProgramDesc = {};
     // Index of entry point node
     UINT m_WorkGraphEntryPointIndex = 0;
+
+    // Statistics
+    cauldron::Buffer*         m_pStatisticsBuffer         = nullptr;
+    ID3D12Resource*           m_pStatisticsReadbackBuffer  = nullptr;
+    cauldron::RootSignature*  m_pClearStatsRootSignature   = nullptr;
+    cauldron::ParameterSet*   m_pClearStatsParameterSet    = nullptr;
+    cauldron::PipelineObject* m_pClearStatsPipeline        = nullptr;
+    MeshStatistics            m_CurrentStatistics          = {};
+    bool                      m_StatisticsReadbackPending  = false;
+    uint32_t                  m_StatisticsFrameCounter     = 0;
 
     const cauldron::Texture*  m_pShadingOutput        = nullptr;
     cauldron::RootSignature*  m_pShadingRootSignature = nullptr;

@@ -134,6 +134,11 @@ void FlowerMeshShader(
 
     SetMeshOutputCounts(vertexCount, triangleCount);
 
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].flowerCount, 1);
+    }
+
     [[unroll]]
     for (uint i = 0; i < numOutputVertexIterations; ++i)
     {
@@ -320,6 +325,11 @@ void SparseFlowerMeshShader(
     const int triangleCount = totalFlowerCount * sparseFlowerTriangleCount;
 
     SetMeshOutputCounts(vertexCount, triangleCount);
+
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].flowerSparseCount, 1);
+    }
 
     if (gtid < vertexCount) {
         float3 patchPosition = 0;

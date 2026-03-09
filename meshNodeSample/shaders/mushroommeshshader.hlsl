@@ -145,6 +145,11 @@ void MushroomMeshShader(
 
     SetMeshOutputCounts(vertexCount, triangleCount);
 
+    if (gtid == 0)
+    {
+        InterlockedAdd(g_StatisticsBuffer[0].mushroomCount, 1);
+    }
+
     [[unroll]]
     for (int i = 0; i < numOutputTriangleIterations; ++i)
     {
