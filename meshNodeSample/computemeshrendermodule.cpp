@@ -2781,11 +2781,14 @@ void ComputeMeshRenderModule::RenderStatsUI()
     if (++s_LogCounter >= 60)
     {
         s_LogCounter = 0;
+        const double dt = GetFramework()->GetDeltaTime();
+        const double fps = (dt > 0.0) ? (1.0 / dt) : 0.0;
 
         Log::Write(LOGLEVEL_TRACE,
-            L"[EI Stats] Mushroom: %u, Terrain: %u, Flower: %u/%u, "
+            L"[EI Stats] FPS: %.1f, Mushroom: %u, Terrain: %u, Flower: %u/%u, "
             L"Bee: %u, Butterfly: %u, DenseGrass: %u, SparseGrass: %u, "
             L"TreeSpline: %u, Rock: %u",
+            fps,
             m_Stats.MushroomCount,
             m_Stats.TerrainTileCount,
             m_Stats.FlowerCount,
