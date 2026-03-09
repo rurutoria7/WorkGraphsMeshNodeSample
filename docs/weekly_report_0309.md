@@ -199,7 +199,6 @@
 
 - Under "Bird View"：引用上述表格，觀察到
     - 最顯著的差異
-    - 只有 Terrain
 
 - EI RGP
     ![alt text](image-10.png)
@@ -207,77 +206,28 @@
     - No cache counter ???
 
 - WG RGP
-    ![alt text](image-11.png)
+    ![alt text](image-13.png)
     - 50% Occupancy
     - No cache counter ???
-
 
 - Where is the Difference?
 
 ### WG Record vs EI Instance 對應關係
 
-#### 粒度不同
-
-| | WG: `DrawTerrainChunkRecord` | EI: `TerrainTileInstanceData` |
-|--|---|---|
-| **粒度** | 1 Chunk（256×256） | 1 Tile |
-| **包含資訊** | `dispatchGrid (SV_DispatchGrid)`, chunkGridPosition, LOD, LODTransition | ChunkGridPosition, TileIndex, LOD, LODTransitionFlags |
-| **數量（per chunk）** | 1 個 Record | dispatchSize² 個 Instance（LOD0=64, LOD1=16, LOD2=4, LOD3=1）|
-
-- 1 Record ≠ 1 Instance：Record 是 **chunk 級別**，Instance 是 **tile 級別**
-- 1 個 Record 對應 dispatchSize² 個 Instance
-
-#### Data → Thread 對應關係
-
-**WG: 1 Record → 多個 Thread Groups**
-
-```
-ChunkGrid 輸出 1 個 DrawTerrainChunkRecord
-  └─ dispatchGrid = (dispatchSize, dispatchSize, 1)    ← SV_DispatchGrid 語義
-      └─ 產生 dispatchSize² 個 thread groups
-          └─ 每個 group 用 SV_GroupID (uint2 gid) 定位 tile 在 chunk 內的位置
-              └─ tile = chunkGridPosition * 8 + gid.xy * threadGroupIdScale
-```
-
-- Mesh Node 從 `DispatchNodeInputRecord<DrawTerrainChunkRecord>` 直接讀取
-- 同一 Record 的所有 thread groups **共享同一份 Record 資料**
-- `gid.xy` 由 `SV_DispatchGrid` 自動展開，範圍 `(0,0)` ~ `(dispatchSize-1, dispatchSize-1)`
-
-**EI: 1 Instance → 1 Thread Group**
-
-```
-GenerateInstancesCS 為每個 chunk 展開 dispatchSize² 個 TerrainTileInstanceData
-  └─ 全部寫入同一個扁平 buffer g_TerrainInstances[]
-      └─ FinalizeArgs 寫 DispatchMeshArguments.ThreadGroupCountX = 所有 tile 總數
-          └─ ExecuteIndirect → DispatchMesh(totalTileCount, 1, 1)
-              └─ 每個 group 用 SV_GroupID (uint gid) 作為 array index
-                  └─ instance = g_TerrainInstances[gid]
-```
-
-- Mesh Shader 從 SRV buffer 讀取，`gid` 是一維 flat index
-- 每個 thread group **獨立讀自己的 Instance**
-
-#### Dispatch Grid 結構差異
-
-| | WG | EI |
-|--|---|---|
-| **Grid 數量** | 每個 chunk 各一個 2D grid | 全場景只有 1 個 1D grid |
-| **Grid 維度** | `(dispatchSize, dispatchSize, 1)` per chunk | `(totalTileCount, 1, 1)` 全域 |
-| **Grid 大小** | 動態，由 LOD 決定（8×8 / 4×4 / 2×2 / 1×1） | 動態，等於所有 chunk 的 tile 總和 |
-| **誰決定大小** | GPU（ChunkGrid 節點寫 `SV_DispatchGrid`） | GPU（FinalizeArgs 讀 counter 寫 args） |
-| **Tile 定位方式** | `gid.xy`（chunk 內的 2D 座標） | `gid`（全域 flat index → 從 buffer 讀 chunk + tile 資訊） |
-
-```
-WG:  Chunk A → Grid(4,4,1)    Chunk B → Grid(2,2,1)    Chunk C → Grid(1,1,1)
-     每個 chunk 獨立一個 dispatch grid，大小各自不同
-
-EI:  [A的16個tile | B的4個tile | C的1個tile] → 單一 Grid(21, 1, 1)
-     所有 chunk 的 tile 攤平成一個 buffer，一次 DispatchMesh 畫完
-```
-
 #### 推測：Dispatch Strategy 不同導致 Occupancy 差異？
 
-- **確認**：Dispatch 方式差不多，甚至 EI 更有優勢（draw call 數量比較少：1489 DispatchMesh vs 6082 DrawIndexedInstanced）
-- **確認**：Thread Group Size 一樣（都是 128 threads）
-- **結論**：應該不是 Dispatch Strategy 導致 Occupancy 差異
+- **排除**：Terrain 渲染開銷極低，且只有一個 DispatchMesh Event；是 Tree & Rock 的
+- **猜測**：EI Draw Call 太多？
+- **事實**：
+    - WG 是一個 spline 一個 tg, 每 32 spline 一個 grid, EI 是一個 spline 一個 tg, 每 128 spline 一個 grid                                                               
+    - EI Dispatch 比較少。（1489 DispatchMesh vs 6082 DrawIndexedInstanced）
+- **修正**：
+    - Align 實作
+    - 改成 EI 每 32 spline 一個 grid
+- **結果**：
+    ![alt text](image-14.png)
+    - 5984 Event
+    - FPS 仍然一樣。
+    - Same Occupancy
+
 

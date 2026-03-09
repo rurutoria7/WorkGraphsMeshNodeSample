@@ -103,8 +103,8 @@ void FinalizeArgsCS(uint3 dtid : SV_DispatchThreadID)
     // Read rock count, clamped to max (Phase 5)
     uint rockCount = min(g_Counters.Load(COUNTER_ROCK * 4), MAX_WORLDGEN_ROCK_INSTANCES);
 
-    // Write DispatchMesh args: one thread group per rock instance
-    g_RockIndirectArgs[0].ThreadGroupCountX = rockCount;
+    // Write DispatchMesh args: AS groups, each handles ROCK_AS_BATCH_SIZE MS groups
+    g_RockIndirectArgs[0].ThreadGroupCountX = (rockCount + ROCK_AS_BATCH_SIZE - 1) / ROCK_AS_BATCH_SIZE;
     g_RockIndirectArgs[0].ThreadGroupCountY = 1;
     g_RockIndirectArgs[0].ThreadGroupCountZ = 1;
 }

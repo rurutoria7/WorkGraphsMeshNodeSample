@@ -68,8 +68,9 @@
 #define MAX_WORLDGEN_DENSE_GRASS_INSTANCES  1048576  // Dense grass (< 80m), 1M instances (32 MB)
 #define MAX_WORLDGEN_SPARSE_GRASS_INSTANCES 16384   // Sparse grass (80-250m)
 #define MAX_WORLDGEN_TREE_SPLINE_INSTANCES  262144  // Tree spline instances (trunk+branch+leaves), needs AS for >65535
-#define TREE_SPLINE_AS_BATCH_SIZE           128     // AS dispatches up to 128 MS groups per batch
+#define TREE_SPLINE_AS_BATCH_SIZE           32      // AS dispatches up to 32 MS groups per batch (matching WG coalescing batch size)
 #define MAX_WORLDGEN_ROCK_INSTANCES         16384   // Rock instances
+#define ROCK_AS_BATCH_SIZE                  32      // AS dispatches up to 32 MS groups per batch (matching WG coalescing batch size)
 #define DENSE_GRASS_DISPATCH_DIM            1024    // DispatchMesh per-dim limit for dense grass 2D dispatch
 
 // ==========================================

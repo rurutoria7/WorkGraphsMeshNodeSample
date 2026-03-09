@@ -1399,13 +1399,15 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         d3dDevice->Release();
     }
 
-    // --- Rock Mesh Shader Root Signature & PSO (Phase 5) ---
+    // --- Rock AS + MS Root Signature & PSO (Phase 5) ---
     // b0: CBV (EICBData)
     // t0: SRV (RockInstanceBuffer)
+    // t1: SRV (CounterBuffer - for AS to read total rock count)
     {
         RootSignatureDesc rockRootSigDesc;
         rockRootSigDesc.AddConstantBufferView(0, ShaderBindStage::VertexAndPixel, 1);  // b0
         rockRootSigDesc.AddBufferSRVSet(0, ShaderBindStage::VertexAndPixel, 1);        // t0
+        rockRootSigDesc.AddBufferSRVSet(1, ShaderBindStage::VertexAndPixel, 1);        // t1
         rockRootSigDesc.m_PipelineType = PipelineType::Graphics;
 
         m_pWorldGenRockRootSig = RootSignature::CreateRootSignature(L"WorldGenRockRootSig", rockRootSigDesc);
@@ -1414,12 +1416,17 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         m_pWorldGenRockParamSet->SetRootConstantBufferResource(
             GetDynamicBufferPool()->GetResource(), sizeof(EICBData), 0);
         m_pWorldGenRockParamSet->SetBufferSRV(m_pWorldGenRockBuffer, 0);
+        m_pWorldGenRockParamSet->SetBufferSRV(m_pCounterBuffer, 1);
     }
     {
         ID3D12Device2* d3dDevice = nullptr;
         GetDevice()->GetImpl()->DX12Device()->QueryInterface(IID_PPV_ARGS(&d3dDevice));
 
         ShaderCompiler compiler;
+
+        IDxcBlob* asBlob = compiler.CompileShader(
+            L"rock_worldgen_ms.hlsl", L"as_6_6", L"RockWorldGenAS");
+        CauldronAssert(ASSERT_CRITICAL, asBlob != nullptr, L"Failed to compile rock world-gen amplification shader");
 
         IDxcBlob* msBlob = compiler.CompileShader(
             L"rock_worldgen_ms.hlsl", L"ms_6_6", L"RockWorldGenMS");
@@ -1431,6 +1438,7 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
 
         D3DX12_MESH_SHADER_PIPELINE_STATE_DESC psoDesc = {};
         psoDesc.pRootSignature = m_pWorldGenRockRootSig->GetImpl()->DX12RootSignature();
+        psoDesc.AS = CD3DX12_SHADER_BYTECODE(asBlob->GetBufferPointer(), asBlob->GetBufferSize());
         psoDesc.MS = CD3DX12_SHADER_BYTECODE(msBlob->GetBufferPointer(), msBlob->GetBufferSize());
         psoDesc.PS = CD3DX12_SHADER_BYTECODE(psBlob->GetBufferPointer(), psBlob->GetBufferSize());
 
@@ -1461,6 +1469,7 @@ void ComputeMeshRenderModule::InitWorldGenPipeline()
         HRESULT hr = d3dDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pWorldGenRockPSO));
         CauldronThrowOnFail(hr);
 
+        asBlob->Release();
         msBlob->Release();
         psBlob->Release();
         d3dDevice->Release();

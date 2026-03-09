@@ -11,6 +11,15 @@
 // Instance buffer (SRV for mesh shader)
 StructuredBuffer<RockInstanceData> g_Instances : register(t0);
 
+// Counter buffer (SRV for amplification shader)
+ByteAddressBuffer g_CountersSRV : register(t1);
+
+// Amplification Shader payload
+struct RockPayload
+{
+    uint baseIndex;
+};
+
 // G-Buffer output
 struct DeferredPixelShaderOutput
 {
@@ -71,15 +80,40 @@ SplineData GenerateRockSpline(in float2 basePositionXZ)
     return spline;
 }
 
+// ==========================================
+// Amplification Shader (batch 32)
+// ==========================================
+
+[NumThreads(1, 1, 1)]
+void RockWorldGenAS(uint gid : SV_GroupID)
+{
+    RockPayload payload = (RockPayload)0;
+
+    uint totalCount = min(g_CountersSRV.Load(COUNTER_ROCK * 4), MAX_WORLDGEN_ROCK_INSTANCES);
+
+    payload.baseIndex = gid * ROCK_AS_BATCH_SIZE;
+
+    uint remaining = (totalCount > payload.baseIndex) ? (totalCount - payload.baseIndex) : 0;
+    uint batchCount = min(remaining, (uint)ROCK_AS_BATCH_SIZE);
+
+    DispatchMesh(batchCount, 1, 1, payload);
+}
+
+// ==========================================
+// Mesh Shader
+// ==========================================
+
 [NumThreads(splineGroupSize, 1, 1)]
 [OutputTopology("triangle")]
 void RockWorldGenMS(
     uint gid      : SV_GroupID,
     uint threadId : SV_GroupThreadID,
+    in payload RockPayload p,
     out indices uint3              tris[numOutputTrianglesLimit],
     out vertices SplineVertexOutput verts[numOutputVerticesLimit])
 {
-    RockInstanceData inst = g_Instances[gid];
+    uint instanceIdx = p.baseIndex + gid;
+    RockInstanceData inst = g_Instances[instanceIdx];
     SplineData spline = GenerateRockSpline(inst.Position.xz);
 
     uint vertCount, primCount;
