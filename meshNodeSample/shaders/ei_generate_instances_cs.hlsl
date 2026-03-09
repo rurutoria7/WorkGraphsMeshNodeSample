@@ -367,9 +367,11 @@ void GenerateInstancesCS(
             const bool useSparseFlower = tileCenterDist > flowerSparseStartDistance;
 
             // Calculate flower count based on grassland biome weight
-            // (matching WG biomes.hlsl:453-454)
+            // (matching WG biomes.hlsl:447,453-454)
+            // Use per-detailed-tile biome weight (WG uses threadWorldPosition = corner)
+            const float3 flowerBiomeWeight = GetBiomeWeights(detailedTileWorldPos);
             const int flowerCount = (int)round(lerp(0, maxFlowersPerDetailedTile,
-                Random(seed, 2134) * biomeWeights.z));
+                Random(seed, 2134) * flowerBiomeWeight.z));
 
             for (int i = 0; i < flowerCount; ++i)
             {
@@ -450,10 +452,14 @@ void GenerateInstancesCS(
     {
         const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
 
-        // Check if this detailed tile has flowers (recompute flower count)
-        const float3 biomeWeight = GetBiomeWeights(detailedTileWorldPos + detailedTileSize * 0.5);
-        const int flowerCount = (int)round(lerp(0, maxFlowersPerDetailedTile,
-            Random(seed, 2134) * biomeWeight.z));
+        // Check if this detailed tile has flowers (matching WG biomes.hlsl:447-461)
+        // Must replicate the same conditions used for flower generation:
+        // biome weight at detailed tile corner + visibility/distance culling
+        const float3 beeBiomeWeight = GetBiomeWeights(detailedTileWorldPos);
+        const float beeFlowerCullDist = flowerMaxDistance - (Random(seed, 8437) * flowerMaxDistance * 0.2);
+        const bool hasFlowerOutput = isDetailedTileVisible && (distToCamera < beeFlowerCullDist);
+        const int flowerCount = hasFlowerOutput * (int)round(lerp(0, maxFlowersPerDetailedTile,
+            Random(seed, 2134) * beeBiomeWeight.z));
 
         const float beeProbability = 0.3f;
         const bool hasBeeOutput =

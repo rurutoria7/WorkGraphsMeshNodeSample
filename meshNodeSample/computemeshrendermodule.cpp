@@ -2787,7 +2787,7 @@ void ComputeMeshRenderModule::RenderStatsUI()
         Log::Write(LOGLEVEL_TRACE,
             L"[EI Stats] FPS: %.1f, Mushroom: %u, Terrain: %u, Flower: %u/%u, "
             L"Bee: %u, Butterfly: %u, DenseGrass: %u, SparseGrass: %u, "
-            L"TreeSpline: %u, Rock: %u",
+            L"TreeSpline: %u, RockSpline: %u",
             fps,
             m_Stats.MushroomCount,
             m_Stats.TerrainTileCount,
