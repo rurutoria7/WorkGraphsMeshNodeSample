@@ -2672,6 +2672,10 @@ void ComputeMeshRenderModule::UpdateStats(uint32_t dispatchTilesX, uint32_t disp
     m_Stats.TerrainTileCount = counterValues[COUNTER_TERRAIN_TILE];
     m_Stats.FlowerCount = counterValues[COUNTER_FLOWER];
     m_Stats.FlowerSparseCount = counterValues[COUNTER_FLOWER_SPARSE];
+    m_Stats.BeeCount = counterValues[COUNTER_BEE];
+    m_Stats.ButterflyCount = counterValues[COUNTER_BUTTERFLY];
+    m_Stats.TreeSplineCount = counterValues[COUNTER_TREE_SPLINE];
+    m_Stats.RockCount = counterValues[COUNTER_ROCK];
     m_Stats.DetailedTileCount = counterValues[COUNTER_DETAILED_TILE];
     m_Stats.DenseGrassCount = counterValues[COUNTER_DENSE_GRASS];
     m_Stats.SparseGrassCount = counterValues[COUNTER_SPARSE_GRASS];
@@ -2779,23 +2783,18 @@ void ComputeMeshRenderModule::RenderStatsUI()
         s_LogCounter = 0;
 
         Log::Write(LOGLEVEL_TRACE,
-            L"[EI Stats] Mushrooms: %u (%.1f%%), Terrain: %u (%.1f%%), "
-            L"Flowers: %u/%u, DenseGrass: %u (%.1f%%), SparseGrass: %u (%.1f%%), "
-            L"DetailedTiles: %u, Dispatch: %ux%u, Read: %.1fKB, Write: %.1fKB",
+            L"[EI Stats] Mushroom: %u, Terrain: %u, Flower: %u/%u, "
+            L"Bee: %u, Butterfly: %u, DenseGrass: %u, SparseGrass: %u, "
+            L"TreeSpline: %u, Rock: %u",
             m_Stats.MushroomCount,
-            m_Stats.MushroomBufferUtilization,
             m_Stats.TerrainTileCount,
-            m_Stats.TerrainBufferUtilization,
             m_Stats.FlowerCount,
             m_Stats.FlowerSparseCount,
+            m_Stats.BeeCount,
+            m_Stats.ButterflyCount,
             m_Stats.DenseGrassCount,
-            m_Stats.DenseGrassBufferUtilization,
             m_Stats.SparseGrassCount,
-            m_Stats.SparseGrassBufferUtilization,
-            m_Stats.DetailedTileCount,
-            m_Stats.DispatchTilesX,
-            m_Stats.DispatchTilesY,
-            m_Stats.TotalReadBytes / 1024.0f,
-            m_Stats.TotalWriteBytes / 1024.0f);
+            m_Stats.TreeSplineCount,
+            m_Stats.RockCount);
     }
 }

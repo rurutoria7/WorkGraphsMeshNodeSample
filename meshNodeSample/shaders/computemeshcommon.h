@@ -290,6 +290,12 @@ struct EIPipelineStats {
     float FlowerBufferUtilization;        // FlowerCount / MAX_WORLDGEN_FLOWER_INSTANCES * 100
     float FlowerSparseBufferUtilization;  // FlowerSparseCount / MAX_WORLDGEN_FLOWER_SPARSE_INSTANCES * 100
 
+    // Phase 3: Insect & spline stats
+    uint32_t BeeCount;
+    uint32_t ButterflyCount;
+    uint32_t TreeSplineCount;
+    uint32_t RockCount;
+
     // Phase 4: Grass stats
     uint32_t DetailedTileCount;
     uint32_t DenseGrassCount;
