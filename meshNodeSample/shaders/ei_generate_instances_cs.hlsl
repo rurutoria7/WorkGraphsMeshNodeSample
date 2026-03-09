@@ -348,8 +348,8 @@ void GenerateInstancesCS(
     //   Sparse (>= 100m, < 300m): Billboard geometry
     // ==========================================
 
-    // Flowers use biomeWeight.z (grassland weight) and are generated in all biomes
-    // but probability is modulated by grassland weight
+    // Flowers only in grassland biome (matching WG GrasslandTile)
+    if (biome == 2)
     {
         const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
 
@@ -409,12 +409,13 @@ void GenerateInstancesCS(
                 }
             }
         }
-    }
+    } // biome == 2 (flowers)
 
     // ==========================================
     // Butterfly generation (grassland biome, 2% chance)
     // Based on biomes.hlsl:413-443
     // ==========================================
+    if (biome == 2)
     {
         const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
 
@@ -438,13 +439,14 @@ void GenerateInstancesCS(
                 g_ButterflyInstances[idx] = inst;
             }
         }
-    }
+    } // biome == 2 (butterflies)
 
     // ==========================================
     // Bee generation (flower-based, 30% chance)
     // Based on biomes.hlsl:456-512
     // Bees spawn at the position of the first flower in the patch
     // ==========================================
+    if (biome == 2)
     {
         const uint seed = CombineSeed(asuint(detailedTileGridPos.x), asuint(detailedTileGridPos.y));
 
@@ -479,12 +481,13 @@ void GenerateInstancesCS(
                 g_BeeInstances[idx] = inst;
             }
         }
-    }
+    } // biome == 2 (bees)
 
     // ==========================================
-    // Sparse grass generation (grassland biome, 80-250m)
+    // Sparse grass generation (woodland + grassland, 80-250m)
     // Based on biomes.hlsl:373-411
     // ==========================================
+    if (biome != 0) // exclude mountain (matching WG: only WoodlandTile + GrasslandTile)
     {
         bool hasSparseGrassOutput = true;
 
@@ -516,12 +519,13 @@ void GenerateInstancesCS(
                 g_SparseGrassInstances[idx] = inst;
             }
         }
-    }
+    } // biome != 0 (sparse grass)
 
     // ==========================================
     // Detailed tile output for dense grass (< 80m)
-    // Based on biomes.hlsl:515-528
+    // Based on biomes.hlsl:515-528 - only woodland + grassland
     // ==========================================
+    if (biome != 0) // exclude mountain (matching WG: only WoodlandTile + GrasslandTile)
     {
         const bool hasDetailedTileOutput =
             isDetailedTileVisible && (distToCamera < (denseGrassMaxDistance + (detailedTileSize * 2)));
@@ -539,5 +543,5 @@ void GenerateInstancesCS(
                 g_DetailedTileRecords[idx] = rec;
             }
         }
-    }
+    } // biome != 0 (dense grass)
 }

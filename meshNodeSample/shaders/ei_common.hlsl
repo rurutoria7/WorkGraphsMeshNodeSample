@@ -107,7 +107,7 @@ static const float earthRadius = 6000.f;
 //   Medium:  10    (~2,000-5,000 instances)
 //   High:    30    (~6,000-15,000 instances)
 //   Extreme: 100   (~20,000-50,000 instances)
-static const uint maxMushroomsPerDetailedTile = 30;
+static const uint maxMushroomsPerDetailedTile = 3;
 
 // Max flowers per detailed tile (matches common.hlsl)
 static const int maxFlowersPerDetailedTile = 12;
