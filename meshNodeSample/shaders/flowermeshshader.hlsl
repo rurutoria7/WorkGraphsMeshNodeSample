@@ -328,7 +328,7 @@ void SparseFlowerMeshShader(
 
     if (gtid == 0)
     {
-        InterlockedAdd(g_StatisticsBuffer[0].flowerSparseCount, 1);
+        InterlockedAdd(g_StatisticsBuffer[0].flowerSparseCount, threadGroupPatchCount);
     }
 
     if (gtid < vertexCount) {

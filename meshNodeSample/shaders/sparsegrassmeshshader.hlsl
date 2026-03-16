@@ -72,7 +72,7 @@ void SparseGrassMeshShader(
 
     SetMeshOutputCounts(vertexCount, triangleCount);
 
-    if (gtid == 0)
+    if (gtid == 0 && gid.y == 0)
     {
         InterlockedAdd(g_StatisticsBuffer[0].sparseGrassCount, 1);
     }
