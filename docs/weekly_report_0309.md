@@ -1,3 +1,29 @@
+# Weekly Report 0309
+
+## 本周進度
+
+- Offscreen Rendering Slides
+    - [x] 完成 Sponza source code
+    - [x] 生出 PPTX
+        1. 從 Web Chat 偷出 PPTX Skill
+        2. 在本地建立 Claude Code Skill
+        3. 安裝環境（python lib）、統一 Style
+        4. 產生 PPTX
+        5. 微調（透過更動 PPTX Script）
+- GPU Slides
+    - [x] 生出 PPTX
+- PIX Slides
+    - [ ] PIX 操作截圖
+    - [ ] 產生 PPTX
+- Mesh Node Sample
+    - [x] MultiView Throughput Estimation
+    - [x] 驗證 Instance Count 相同
+    - [x] Profile & 找到 EI 瓶頸
+    - [ ] 修正 EI 瓶頸
+    - [ ] 3/27 MTK Slides
+        - [ ] Profile 資料傳遞是否造成 Overhead
+        - [ ] Summarize Work Graphs
+
 ## Problem: WG is x2.~ Faster than EI
 ---
 
@@ -229,5 +255,145 @@
     - 5984 Event
     - FPS 仍然一樣。
     - Same Occupancy
+- **結論**：Dispatch Strategy 不是瓶頸
 
+### 結論
 
+1. **瓶頸在 Tree（Bird View 最明顯）**
+    - Bird View 只剩 Terrain + Spline（Tree+Rock），其餘全部 0
+
+2. **可能原因**
+    - **Thread group scheduling**：WG 的 scheduler 可以將不同 node 的 thread groups 同時排到同一個 CU（提高 occupancy）；EI 的每個 ExecuteIndirect 是獨立的 dispatch，GPU 必須等前一個 dispatch drain 才能開始下一個
+
+---
+
+### 理論 Throughput 分析
+
+> 統計各 View 的 instance 數量與中間資料量（instance buffer / WG record），用於評估 bandwidth 是否為瓶頸。
+
+#### Struct / Record 大小參考
+
+##### EI Instance Struct
+
+| 類型 | Struct | Size |
+|------|--------|------|
+| Mushroom | `MushroomInstanceData` | 16 B |
+| Terrain | `TerrainTileInstanceData` | 32 B |
+| Flower / FlowerSparse | `FlowerInstanceData` | 16 B |
+| Bee | `BeeInstanceData` | 16 B |
+| Butterfly | `ButterflyInstanceData` | 16 B |
+| DenseGrass | `DenseGrassInstanceData` | 32 B |
+| SparseGrass | `SparseGrassInstanceData` | 8 B |
+| TreeSpline | `TreeSplineInstanceData` | 16 B |
+| Rock | `RockInstanceData` | 16 B |
+
+> EI instance 只存最小參考（位置 + 類型），mesh shader 在執行時重新計算控制點等資料。
+
+##### WG Record
+
+| 類型 | Record | Size | Batch Size |
+|------|--------|------|------------|
+| Mushroom | `DrawMushroomRecord` | 2,316 B | 192 |
+| Terrain | `DrawTerrainChunkRecord` | 40 B | per-chunk |
+| Flower | `DrawFlowerRecord` | 6,160 B | 768 |
+| Insect (Bee/Butterfly) | `DrawInsectRecord` | 780 B | 64 |
+| DenseGrass | `DrawDenseGrassRecord` | 10,252 B | 512 |
+| SparseGrass | `DrawSparseGrassRecord` | 524 B | 64 |
+| Spline (Tree+Rock) | `DrawSplineRecord` | 8,076 B | 32 |
+
+> WG record 包含完整渲染資料（控制點、顏色、風力等），大小固定，不論實際填充多少 instance。
+> WG record count = ⌈instance_count / batch_size⌉（最佳填充率下限，實際可能更高）。
+
+#### Initial View
+
+**EI** (count × struct size)：
+
+| 類型 | Count | Throughput |
+|------|-------|------------|
+| Mushroom | 119 | 1.9 KB |
+| Terrain | 1,168 | 36.5 KB |
+| Flower | 2,593 | 40.5 KB |
+| FlowerSparse | 7,300 | 114.1 KB |
+| Bee | 9 | 0.1 KB |
+| Butterfly | 1 | 0.02 KB |
+| DenseGrass | 45,278 | 1,415 KB |
+| SparseGrass | 2,407 | 18.8 KB |
+| TreeSpline | 160,568 | 2,509 KB |
+| Rock | 11,541 | 180.3 KB |
+| **合計** | **231,984** | **4,316 KB (4.22 MB)** |
+
+**WG** (⌈count / batch⌉ × record size)：
+
+| 類型 | Count | Records | Throughput |
+|------|-------|---------|------------|
+| Mushroom | 119 | 1 | 2.3 KB |
+| Terrain | 1,168 tiles | ~100 chunks | ~3.9 KB |
+| Flower | 9,890 | 13 | 78.2 KB |
+| Bee | 9 | 1 | 0.8 KB |
+| Butterfly | 1 | 1 | 0.8 KB |
+| DenseGrass | 45,282 | 89 | 891 KB |
+| SparseGrass | 2,408 | 38 | 19.4 KB |
+| Spline | 172,106 | 5,379 | 42,422 KB |
+| **合計** | | | **≥43,419 KB (42.4 MB)** |
+
+#### Bird View
+
+**EI**：
+
+| 類型 | Count | Throughput |
+|------|-------|------------|
+| Terrain | 1,221 | 38.2 KB |
+| TreeSpline | 181,081 | 2,829 KB |
+| Rock | 10,357 | 161.8 KB |
+| **合計** | **192,659** | **3,029 KB (2.96 MB)** |
+
+**WG**：
+
+| 類型 | Count | Records | Throughput |
+|------|-------|---------|------------|
+| Terrain | 1,221 tiles | ~100 chunks | ~3.9 KB |
+| Spline | 191,448 | 5,983 | 47,197 KB |
+| **合計** | | | **≥47,201 KB (46.1 MB)** |
+
+#### Near View
+
+**EI**：
+
+| 類型 | Count | Throughput |
+|------|-------|------------|
+| Mushroom | 694 | 10.8 KB |
+| Terrain | 1,228 | 38.4 KB |
+| Flower | 39 | 0.6 KB |
+| FlowerSparse | 590 | 9.2 KB |
+| Bee | 7 | 0.1 KB |
+| Butterfly | 1 | 0.02 KB |
+| DenseGrass | 43,273 | 1,352 KB |
+| SparseGrass | 147 | 1.1 KB |
+| TreeSpline | 168,068 | 2,626 KB |
+| Rock | 11,921 | 186.3 KB |
+| **合計** | **225,968** | **4,225 KB (4.13 MB)** |
+
+**WG**：
+
+| 類型 | Count | Records | Throughput |
+|------|-------|---------|------------|
+| Mushroom | 694 | 4 | 9.0 KB |
+| Terrain | 1,228 tiles | ~100 chunks | ~3.9 KB |
+| Flower | 629 | 1 | 6.0 KB |
+| Bee | 7 | 1 | 0.8 KB |
+| Butterfly | 1 | 1 | 0.8 KB |
+| DenseGrass | 43,272 | 85 | 851 KB |
+| SparseGrass | 147 | 3 | 1.5 KB |
+| Spline | 179,978 | 5,625 | 44,353 KB |
+| **合計** | | | **≥45,226 KB (44.2 MB)** |
+
+#### Throughput 總結
+
+| 視角 | EI Throughput | WG Throughput (≥) | WG / EI | EI FPS | WG FPS |
+|------|-------------|-------------------|---------|--------|--------|
+| Initial | 4.22 MB | 42.4 MB | ≥10.0x | ~46 | ~90 |
+| Bird | 2.96 MB | 46.1 MB | ≥15.6x | ~56 | ~184 |
+| Near | 4.13 MB | 44.2 MB | ≥10.7x | ~49 | ~111 |
+
+> 以上為單方向資料量（Write 或 Read），實際 RW = 2×（producer 寫入 + consumer 讀取）。
+> WG 使用 ≥ 標記是因為假設最佳填充率；實際每個 tile 的 spline 數量 < 32 時，record 數量會更多。

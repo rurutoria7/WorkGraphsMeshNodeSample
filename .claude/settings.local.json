@@ -6,7 +6,8 @@
       "Bash(find:*)",
       "Bash(tree:*)",
       "Bash(git show:*)",
-      "Bash(git:*)"
+      "Bash(git:*)",
+      "Bash(cmake.exe:*)"
     ]
   }
 }
